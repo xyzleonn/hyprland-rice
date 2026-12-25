@@ -151,7 +151,7 @@ rice/tests/   Tests, rice/test startet alle, auch vor jedem Commit
 - Die Oberfläche ist auf Englisch.
 - Feiertage gibt es nur für Deutschland, und sie sind aus, bis du sie einschaltest. Für andere Länder nimmst du einen iCal-Link.
 - Das Wetter kommt von Open-Meteo, Wechselkurse von der EZB. Songtexte von lrclib.net sind aus, bis du sie einschaltest.
-- Clips brauchen `gpu-screen-recorder`, Frame Generation braucht Lossless Scaling aus Steam.
+- Frame Generation braucht Lossless Scaling aus Steam.
 - Unsichtbarer Mauszeiger mit NVIDIA: in `hypr/hyprland.lua` bei `no_hardware_cursors` die 2 durch eine 1 ersetzen.
 
 ## Lizenz
