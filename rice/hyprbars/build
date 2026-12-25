@@ -1,0 +1,49 @@
+#!/usr/bin/env bash
+# Builds the title bars of the kawaii XP theme for the Hyprland that is running.
+# The plugin hyprbars comes from github.com/hyprwm/hyprland-plugins (BSD 3-Clause), xp.patch adds the look.
+# The first build is by hand: run it once. After that scripts/updates runs it with --installed.
+# build              for the running Hyprland (after an update: log in again first)
+# build --installed  for the installed Hyprland, whose headers count: ready for the next login
+# build --force      builds it again even if it is there
+# Nothing is loaded here: hypr/bars.lua does that with the next reload.
+set -euo pipefail
+here=$(cd -- "$(dirname -- "$(readlink -f "$0")")" && pwd)
+repo=${RICE_HYPRBARS_REPO:-https://github.com/hyprwm/hyprland-plugins}
+out=$HOME/.local/share/rice/hyprbars
+die() { echo "Error: $*" >&2; exit 1; }
+
+force= installed=
+for arg; do
+    case $arg in
+        --force) force=1 ;;
+        --installed) installed=1 ;;
+        *) die "Unknown option: $arg" ;;
+    esac
+done
+
+if [[ ! $installed ]]; then
+    running=${RICE_HYPRLAND_COMMIT:-$(hyprctl version -j | jq -r .commit)}
+    [[ $running =~ ^[0-9a-f]{40}$ ]] || die "Hyprland is not running."
+fi
+headers=$(echo '#include <hyprland/src/version.h>' | cpp -dM $(pkg-config --cflags hyprland) - | sed -n 's/^#define GIT_COMMIT_HASH *"\([0-9a-f]*\)"/\1/p')
+if [[ $installed ]]; then
+    [[ $headers =~ ^[0-9a-f]{40}$ ]] || die "The Hyprland headers are not installed."
+    running=$headers
+fi
+[[ $headers == "$running" ]] || die "Hyprland was updated. Log out and in again, then run this once more."
+file=$out/$running.so
+[[ $force || ! -f $file ]] || { echo "Already there: $file"; exit; }
+
+work=$(mktemp -d); trap 'rm -rf -- "$work"' EXIT
+git clone -q "$repo" "$work/src"
+# The plugin's own list says which of its versions fits which Hyprland.
+pin=$(sed -n "s/^ *\[\"$running\", *\"\([0-9a-f]*\)\"\].*/\1/p" "$work/src/hyprpm.toml" | head -n1)
+[[ -n $pin ]] || die "There is no version of the plugin for this Hyprland yet. Try again in a few days."
+git -C "$work/src" checkout -q "$pin"
+git -C "$work/src" apply "$here/xp.patch" || die "The look no longer fits the new plugin, xp.patch needs work."
+make -s -C "$work/src/hyprbars" all
+mkdir -p "$out"
+# Moved into place, never written over: a loaded plugin must keep its old file.
+cp -- "$work/src/hyprbars/hyprbars.so" "$file.new"
+mv -- "$file.new" "$file"
+echo "Built: $file"

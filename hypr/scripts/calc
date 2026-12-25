@@ -1,0 +1,411 @@
+#!/usr/bin/env python3
+"""The calculator of the launcher (quickshell/panels/Launcher.qml).
+
+calc 'TEXT'   prints { for, text, copy, hint } as JSON, and { for } when it is done. Only that if TEXT is no calculation
+
+    (3 + 4) * 1,5      50 + 10%      20% of 80      sqrt(2) ^ 3      255 to hex
+    10 km to mi        20 c in f     1.5 gb to mib  100 usd to eur
+    time in tokyo      15:00 in new york            days until 24.12.
+    in 6 weeks         today + 45 days              2026-01-01 to 2026-03-01
+
+A comma counts as decimal point, 10.000 and 1,000,000 are thousands. Money uses the daily rates of the European Central Bank: they are only
+fetched for a calculation with money, at most twice a day. Old rates answer first, new ones print a second line.
+"""
+import json, math, os, re, sys, time, urllib.request, zoneinfo
+from calendar import monthrange
+from datetime import date, datetime, timedelta
+from pathlib import Path
+
+RATES = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "rice/rates.json"
+RATES_URL = os.environ.get("RICE_RATES_URL", "https://www.ecb.europa.eu/stats/eurofxref/eurofxref-daily.xml")
+
+# kind: { shown name: (size in the base unit, other names) }
+UNITS = {
+    "length": {"mm": (0.001, "millimeter"), "cm": (0.01, "centimeter zentimeter"), "m": (1, "meter metre"), "km": (1000, "kilometer kilometre"),
+               "in": (0.0254, "inch inches zoll \""), "ft": (0.3048, "foot feet fuß"), "yd": (0.9144, "yard"), "mi": (1609.344, "mile meile meilen"), "nmi": (1852, "")},
+    "mass": {"mg": (1e-6, "milligram"), "g": (0.001, "gram gramm"), "kg": (1, "kilo kilogram kilogramm"), "t": (1000, "ton tonne"),
+             "oz": (0.028349523125, "ounce"), "lb": (0.45359237, "lbs pound"), "Pfund": (0.5, ""), "st": (6.35029318, "stone")},
+    "time": {"ms": (0.001, "millisecond"), "s": (1, "sec second sekunde sekunden"), "min": (60, "minute minuten"), "h": (3600, "hr hour stunde stunden"),
+             "days": (86400, "d day tag tage"), "weeks": (604800, "week woche wochen"), "years": (31557600, "year jahr jahre")},
+    "speed": {"km/h": (1 / 3.6, "kmh kph"), "m/s": (1, "mps"), "mph": (0.44704, "mi/h"), "kn": (1852 / 3600, "knot knoten")},
+    "volume": {"ml": (0.001, "milliliter"), "cl": (0.01, ""), "l": (1, "liter litre"), "m³": (1000, "m3"), "tsp": (0.00492892159375, "teaspoon"),
+               "tbsp": (0.01478676478125, "tablespoon"), "fl oz": (0.0295735295625, "floz"), "cup": (0.2365882365, ""), "pt": (0.473176473, "pint"), "gal": (3.785411784, "gallon")},
+    "area": {"cm²": (0.0001, "cm2 sqcm"), "m²": (1, "m2 qm sqm"), "ha": (10000, "hectare hektar"), "km²": (1e6, "km2"), "ft²": (0.09290304, "ft2 sqft"), "acres": (4046.8564224, "acre")},
+    "energy": {"J": (1, "joule"), "kJ": (1000, "kilojoule"), "kcal": (4184, "calorie calories kalorien"), "Wh": (3600, ""), "kWh": (3.6e6, "")},
+    "power": {"W": (1, "watt"), "kW": (1000, "kilowatt"), "PS": (735.49875, ""), "hp": (745.6998715822702, "horsepower")},
+    "pressure": {"Pa": (1, "pascal"), "hPa": (100, "mbar"), "bar": (1e5, ""), "psi": (6894.757293168, "")},
+    "angle": {"deg": (math.pi / 180, "degree grad °"), "rad": (1, "radian")},
+    # capital letters do not matter: gb is a gigabyte, for bits write gbit
+    "data": {"bit": (0.125, "bits"), "B": (1, "byte"), "kB": (1e3, ""), "MB": (1e6, "megabyte"), "GB": (1e9, "gigabyte"), "TB": (1e12, "terabyte"),
+             "KiB": (2**10, ""), "MiB": (2**20, ""), "GiB": (2**30, ""), "TiB": (2**40, ""), "Mbit": (125e3, "megabit"), "Gbit": (125e6, "gigabit")},
+}
+TEMPERATURE = {"c": "°C", "°c": "°C", "celsius": "°C", "grad": "°C", "f": "°F", "°f": "°F", "fahrenheit": "°F", "k": "K", "kelvin": "K"}
+SYMBOLS = {"€": "EUR", "euro": "EUR", "euros": "EUR", "$": "USD", "dollar": "USD", "dollars": "USD", "£": "GBP", "pfund sterling": "GBP", "¥": "JPY", "yen": "JPY", "franken": "CHF", "zloty": "PLN"}
+CODES = set("EUR USD JPY CZK DKK GBP HUF PLN RON SEK CHF ISK NOK TRY AUD BRL CAD CNY HKD IDR ILS INR KRW MXN MYR NZD PHP SGD THB ZAR".split())
+BASES = {"hex": hex, "hexadecimal": hex, "bin": bin, "binary": bin, "oct": oct, "octal": oct, "dec": str, "decimal": str}
+FUNCTIONS = {"sqrt": math.sqrt, "sin": math.sin, "cos": math.cos, "tan": math.tan, "asin": math.asin, "acos": math.acos, "atan": math.atan,
+             "ln": math.log, "log": math.log10, "log2": math.log2, "exp": math.exp, "abs": abs, "round": round, "floor": math.floor, "ceil": math.ceil}
+CONSTANTS = {"pi": math.pi, "π": math.pi, "e": math.e}
+
+KNOWN = {}
+for kind, units in UNITS.items():
+    for shown, (size, others) in units.items():
+        for name in [shown, *others.split()]:
+            KNOWN.setdefault(name.lower(), (kind, shown, size))
+            if len(name) > 2:
+                KNOWN.setdefault(name.lower() + "s", (kind, shown, size))
+
+
+READ = []  # what could have been meant in another way
+
+
+class No(Exception):
+    """Not a calculation."""
+
+
+def number(text):
+    if text[:2] in ("0x", "0b", "0o"):
+        return int(text, 0)
+    if "," in text and "." in text:  # the last one is the decimal point
+        last = max(text.rfind(","), text.rfind("."))
+        text = re.sub(r"[.,]", "", text[:last]) + "." + text[last + 1:]
+    # nobody writes the zero at the end of 2.500 for a decimal
+    elif re.fullmatch(r"[1-9]\d{0,2}([.,])\d{3}(\1\d{3})+|[1-9]\d{0,2}[.,]\d\d0", text):
+        READ.append(f"{text} read as {re.sub('[.,]', '', text)}")
+        text = re.sub("[.,]", "", text)
+    elif re.fullmatch(r"[1-9]\d{0,2}[.,]\d{3}", text):
+        READ.append(f"{text} read as a decimal")
+    text = text.replace(",", ".")
+    if text.count(".") > 1:
+        raise No
+    return float(text) if re.search(r"[.e]", text) else int(text)
+
+
+class Sum:
+    """+ - * / ^ ! % and brackets, nothing else. No eval, so whatever is typed stays a sum."""
+    TOKEN = re.compile(r"\s*(0x[\da-f]+|0b[01]+|0o[0-7]+|(?:\d[\d.,]*|[.,]\d+)(?:e[+-]?\d+)?|\*\*|[-+*/^%!()]|[a-zπ][a-z\d]*)")
+
+    def __init__(self, text):
+        text = text.lower()
+        for a, b in {"×": "*", "·": "*", "÷": "/", "−": "-", "²": "^2", "³": "^3"}.items():
+            text = text.replace(a, b)
+        text = re.sub(r"(?<=[\d)])\s*x\s*(?=[\d(])", "*", text) if not re.search(r"\b0x", text) else text
+        text = re.sub(r"%\s*(of|von)\b", "%*", text)
+        self.tokens, at = [], 0
+        text = text.strip()
+        while at < len(text):
+            m = self.TOKEN.match(text, at)
+            if not m:
+                raise No
+            self.tokens.append(m[1])
+            at = m.end()
+        self.steps = 0  # did it calculate anything?
+
+    def peek(self):
+        return self.tokens[0] if self.tokens else ""
+
+    def take(self):
+        if not self.tokens:
+            raise No
+        return self.tokens.pop(0)
+
+    def value(self):
+        v = self.sum()
+        if self.tokens:
+            raise No
+        if isinstance(v, complex) or isinstance(v, float) and not math.isfinite(v):
+            raise No
+        return v
+
+    def sum(self):
+        v = self.product()[0]
+        while self.peek() in ("+", "-"):
+            sign = 1 if self.take() == "+" else -1
+            self.steps += 1
+            w, percent = self.product()
+            v = v * (1 + sign * w) if percent else v + sign * w  # 50 + 10% is 55
+        return v
+
+    def product(self):
+        v, percent = self.unary()
+        while self.peek() in ("*", "/") or self.peek() == "(" or re.match(r"[a-zπ]", self.peek() or "0"):
+            divide = self.peek() == "/"
+            if self.peek() in ("*", "/"):
+                self.take()
+            self.steps += 1
+            w, _ = self.unary()
+            v, percent = v / w if divide else v * w, False
+            if isinstance(v, float) and v.is_integer() and abs(v) < 2**53:
+                v = int(v)
+        return v, percent
+
+    def unary(self):
+        if self.peek() in ("-", "+"):
+            sign = self.take()
+            v, percent = self.unary()
+            return (-v if sign == "-" else v), percent
+        return self.power()
+
+    def power(self):
+        v = self.atom()
+        while self.peek() == "!":
+            self.take()
+            self.steps += 1
+            if not isinstance(v, int) or not 0 <= v <= 170:
+                raise No
+            v = math.factorial(v)
+        percent = False
+        if self.peek() == "%":
+            self.take()
+            self.steps += 1
+            v, percent = v / 100, True
+        if self.peek() in ("^", "**"):
+            self.take()
+            self.steps += 1
+            w, _ = self.unary()
+            if abs(w) * math.log2(max(2, abs(v))) > 1024:
+                raise No  # nobody can read it, and it could take forever
+            v = v ** w
+        return v, percent
+
+    def atom(self):
+        t = self.take()
+        if t == "(":
+            v = self.sum()
+            if self.tokens:  # the last bracket may still be missing while typing
+                if self.take() != ")":
+                    raise No
+            return v
+        if re.match(r"[\d.,]", t):
+            return number(t)
+        if t in FUNCTIONS and self.peek() == "(":
+            self.steps += 1
+            return FUNCTIONS[t](self.atom())
+        if t in CONSTANTS:
+            self.steps += t != "e"  # a single e is just a letter
+            return CONSTANTS[t]
+        raise No
+
+
+def plain(v):
+    if isinstance(v, float) and v.is_integer() and abs(v) < 1e15:
+        v = int(v)
+    return str(v) if isinstance(v, int) else f"{v:.12g}"
+
+
+def grouped(text):
+    m = re.fullmatch(r"(-?\d+)(\.\d+)?", text)
+    if not m or len(m[1].lstrip("-")) < 5:
+        return text
+    return f"{int(m[1]):,}".replace(",", "\u202f") + (m[2] or "")
+
+
+def answer(value, unit=""):
+    copy = plain(value)
+    return {"text": grouped(copy) + (" " + unit if unit else ""), "copy": copy, "hint": ", ".join(READ)}
+
+
+def money(name):
+    code = SYMBOLS.get(name, name.upper())
+    return code if code in CODES else None
+
+
+def saved_rates():
+    try:
+        return json.loads(RATES.read_text())
+    except (OSError, ValueError):
+        return None
+
+
+def fetch_rates():
+    try:
+        with urllib.request.urlopen(RATES_URL, timeout=6) as r:
+            text = r.read(200_000).decode()
+        rates = {c: float(v) for c, v in re.findall(r"currency=['\"](\w{3})['\"] rate=['\"]([\d.]+)['\"]", text)}
+        if not rates:
+            return None
+        new = {"day": re.search(r"time=['\"]([\d-]+)", text)[1], "got": time.time(), "rates": rates | {"EUR": 1}}
+        RATES.parent.mkdir(parents=True, exist_ok=True)
+        part = RATES.with_suffix(f".{os.getpid()}")
+        part.write_text(json.dumps(new))
+        part.replace(RATES)
+        return new
+    except (OSError, ValueError, TypeError):
+        return None
+
+
+def exchange(value, a, b):
+    def with_rates(r):
+        if not r or a not in r["rates"] or b not in r["rates"]:
+            return None
+        v = value / r["rates"][a] * r["rates"][b]
+        copy = f"{v:.2f}" if abs(v) >= 0.1 or v == 0 else f"{v:.4g}"
+        return {"text": f"{grouped(copy)} {b}", "copy": copy, "hint": ", ".join([*READ, f"ECB rate of {r['day']}"])}
+    old = saved_rates()
+    if first := with_rates(old):
+        yield first
+    if not old or not 0 <= time.time() - old.get("got", 0) < 43200:
+        new = with_rates(fetch_rates())
+        if new and new != first:
+            yield new
+        elif not new and not first:
+            yield {"text": "No exchange rates", "copy": "", "hint": "Needs the internet once"}
+
+
+def degrees(v, a, b):
+    kelvin = {"°C": v + 273.15, "°F": (v + 459.67) * 5 / 9, "K": v}[a]
+    if kelvin < 0:
+        raise No
+    return {"°C": kelvin - 273.15, "°F": kelvin * 9 / 5 - 459.67, "K": kelvin}[b]
+
+
+# ---- dates and clocks ----
+MONTHS = {"jan": 1, "feb": 2, "mar": 3, "mär": 3, "apr": 4, "may": 5, "mai": 5, "jun": 6, "jul": 7, "aug": 8, "sep": 9, "oct": 10, "okt": 10, "nov": 11, "dec": 12, "dez": 12}
+MONTH = r"(?:jan(?:uary|uar)?|feb(?:ruary|ruar)?|mar(?:ch)?|märz?|apr(?:il)?|may|mai|june?|juni|july?|juli|aug(?:ust)?|sept?(?:ember)?|o[ck]t(?:ober)?|nov(?:ember)?|de[cz](?:ember)?)"
+DAY = rf"today|heute|tomorrow|morgen|yesterday|gestern|\d{{4}}-\d\d?-\d\d?|\d\d?\.\d\d?\.(?:\d{{4}}|\d\d)?|\d\d?\.? {MONTH}\.?(?: \d{{4}})?|{MONTH}\.? \d\d?(?:,? \d{{4}})?"
+SPAN = r"(\d{1,5}) (days?|tagen?|weeks?|wochen?|months?|monaten?|years?|jahren?)"
+# places that have no time zone of their own name
+PLACES = {"san francisco": "America/Los_Angeles", "seattle": "America/Los_Angeles", "las vegas": "America/Los_Angeles", "california": "America/Los_Angeles", "boston": "America/New_York",
+          "washington": "America/New_York", "miami": "America/New_York", "atlanta": "America/New_York", "nyc": "America/New_York", "texas": "America/Chicago", "austin": "America/Chicago",
+          "dallas": "America/Chicago", "houston": "America/Chicago", "montreal": "America/Toronto", "beijing": "Asia/Shanghai", "peking": "Asia/Shanghai", "china": "Asia/Shanghai",
+          "shenzhen": "Asia/Shanghai", "delhi": "Asia/Kolkata", "mumbai": "Asia/Kolkata", "bangalore": "Asia/Kolkata", "india": "Asia/Kolkata", "indien": "Asia/Kolkata", "osaka": "Asia/Tokyo",
+          "tokio": "Asia/Tokyo", "japan": "Asia/Tokyo", "korea": "Asia/Seoul", "singapur": "Asia/Singapore", "bali": "Asia/Makassar", "abu dhabi": "Asia/Dubai", "germany": "Europe/Berlin",
+          "deutschland": "Europe/Berlin", "hamburg": "Europe/Berlin", "munich": "Europe/Berlin", "münchen": "Europe/Berlin", "cologne": "Europe/Berlin", "köln": "Europe/Berlin", "uk": "Europe/London",
+          "england": "Europe/London", "wien": "Europe/Vienna", "zürich": "Europe/Zurich", "geneva": "Europe/Zurich", "barcelona": "Europe/Madrid", "milan": "Europe/Rome", "athen": "Europe/Athens",
+          "kiew": "Europe/Kyiv", "moskau": "Europe/Moscow", "lissabon": "Europe/Lisbon", "warschau": "Europe/Warsaw", "prag": "Europe/Prague", "kairo": "Africa/Cairo", "utc": "UTC", "gmt": "UTC"}
+
+
+def day(text, back=False):
+    """Without a year the next such day, or with back the last one."""
+    now = date.today()
+    near = {"today": 0, "heute": 0, "tomorrow": 1, "morgen": 1, "yesterday": -1, "gestern": -1}
+    if text in near:
+        return now + timedelta(days=near[text])
+    if m := re.fullmatch(r"(\d{4})-(\d+)-(\d+)", text):
+        y, mon, d = map(int, m.groups())
+    elif m := re.fullmatch(r"(\d+)\.(\d+)\.(\d*)", text):
+        d, mon, y = int(m[1]), int(m[2]), int(m[3] or 0)
+        y += 2000 if 0 < len(m[3]) < 3 else 0
+    else:
+        numbers = re.findall(r"\d+", text)
+        d, y = int(numbers[0]), int(numbers[1]) if len(numbers) > 1 else 0
+        mon = MONTHS[re.search(r"[a-zä]+", text)[0][:3]]
+    if y:
+        return date(y, mon, d)
+    for y in range(now.year, now.year + (-9 if back else 9), -1 if back else 1):  # 29 February is rare
+        try:
+            found = date(y, mon, d)
+        except ValueError:
+            continue
+        if found <= now if back else found >= now:
+            return found
+    raise No
+
+
+def shift(d, count, unit):
+    if unit[0] in "dt":
+        return d + timedelta(days=count)
+    if unit[0] == "w":
+        return d + timedelta(weeks=count)
+    months = d.year * 12 + d.month - 1 + count * (1 if unit[0] == "m" else 12)
+    y, m = divmod(months, 12)
+    return date(y, m + 1, min(d.day, monthrange(y, m + 1)[1]))
+
+
+def long(d):
+    return f"{d:%A} {d.day} {d:%B %Y}"
+
+
+def zone(place):
+    if place in PLACES:
+        return zoneinfo.ZoneInfo(PLACES[place])
+    name = place.replace(" ", "_")
+    found = [z for z in sorted(zoneinfo.available_timezones(), key=len) if z.lower().rsplit("/", 1)[-1] == name]
+    return zoneinfo.ZoneInfo(found[0]) if found else None
+
+
+def clock(text):
+    """The answer if TEXT is about a date or the time somewhere, else None."""
+    if m := re.fullmatch(r"(?:(?:time|uhrzeit|zeit)|(\d\d?)(?::(\d\d))? ?(am|pm|uhr)?) in ([a-zäöü][a-zäöü .-]+)", text):
+        if m[1] and not (m[2] or m[3]):
+            return None
+        there = zone(m[4])
+        if not there:
+            return None
+        here = datetime.now()
+        if m[1]:
+            hour = int(m[1]) % 12 + 12 * (m[3] == "pm") if m[3] in ("am", "pm") else int(m[1])
+            here = here.replace(hour=hour, minute=int(m[2] or 0), second=0)
+        here = here.astimezone()
+        then = here.astimezone(there)
+        ahead = (then.utcoffset() - here.utcoffset()).total_seconds() / 3600
+        gap = f"{abs(ahead):g} h {'ahead' if ahead > 0 else 'behind'}" if ahead else "same time as here"
+        return {"text": f"{then:%H:%M}", "copy": f"{then:%H:%M}", "hint": f"{m[4].title() if len(m[4]) > 3 else m[4].upper()}, {then:%A} {then.day} {then:%B}, {gap}"}
+
+    def days(a, b, hint):
+        n = abs((b - a).days)
+        return {"text": f"{n} day{'' if n == 1 else 's'}", "copy": str(n), "hint": hint + (f", {n // 7} weeks" + (f" and {n % 7} days" if n % 7 else "") if n >= 14 else "")}
+    if m := re.fullmatch(rf"(?:days|tage) (?:(until|till|to|bis)|since|seit) (?:zum |dem )?({DAY})", text):
+        d = day(m[2], back=not m[1])
+        return days(date.today(), d, long(d))
+    if m := re.fullmatch(rf"({DAY}) ?(?:to|until|bis|-|–) ?({DAY})", text):
+        a, b = day(m[1]), day(m[2])
+        return days(a, b, f"{long(a)} to {long(b)}")
+    if m := re.fullmatch(rf"({DAY}) ?([+-]) ?{SPAN}", text):
+        d = shift(day(m[1]), int(m[3]) * (1 if m[2] == "+" else -1), m[4])
+    elif m := re.fullmatch(rf"in {SPAN}", text):
+        d = shift(date.today(), int(m[1]), m[2])
+    elif m := re.fullmatch(rf"{SPAN} ago|vor {SPAN}", text):
+        d = shift(date.today(), -int(m[1] or m[3]), m[2] or m[4])
+    else:
+        return None
+    return {"text": long(d), "copy": d.isoformat(), "hint": f"Week {d.isocalendar().week}"}
+
+
+def answers(text):
+    text = re.sub(r"\s+", " ", text.strip().rstrip("=").strip())
+    if len(text) <= 60 and (found := clock(text.lower())):
+        yield found
+        return
+    if not text or len(text) > 200 or re.fullmatch(r"\d{4}-\d\d?-\d\d?|\d\d?/\d\d?/\d{2,4}|\+?[\d ]+", text):
+        return
+    # the last "in" splits: 5 in in cm
+    if m := re.fullmatch(r"(.+) ?(?:(?<![a-z])(?:to|in|as|nach|zu)(?![a-z])|->|→|=) ?(\S.*)", text, re.I):
+        left, target = m[1].strip(), m[2].strip().lower()
+        if target in BASES:
+            v = Sum(left).value()
+            if not isinstance(v, int):
+                raise No
+            shown = BASES[target](v)
+            yield {"text": shown if target[:3] != "dec" else grouped(shown), "copy": shown, "hint": ""}
+            return
+        if left[0] in "€$£¥":
+            left = left[1:] + left[0]
+        # the unit is what is left after the longest sum
+        u = re.fullmatch(r"(.*[\d)!π%]) ?([^\d\s.,()+*!%-][^()+*!%]*)", left)
+        if not u:
+            raise No
+        value, unit = Sum(u[1]).value(), u[2].strip().lower()
+        if money(unit) and money(target):
+            yield from exchange(value, money(unit), money(target))
+        elif unit in TEMPERATURE and target in TEMPERATURE:
+            yield answer(round(degrees(value, TEMPERATURE[unit], TEMPERATURE[target]), 2), TEMPERATURE[target])
+        elif unit in KNOWN and target in KNOWN and KNOWN[unit][0] == KNOWN[target][0]:
+            v = value * KNOWN[unit][2] / KNOWN[target][2]
+            yield answer(round(v, 3) if abs(v) >= 1000 else float(f"{v:.7g}"), KNOWN[target][1])
+        return
+    s = Sum(text)
+    v = s.value()
+    if s.steps:
+        yield answer(v)
+
+
+if __name__ == "__main__":
+    if len(sys.argv) != 2:
+        sys.exit(__doc__)
+    try:
+        for a in answers(sys.argv[1]):
+            print(json.dumps(a | {"for": sys.argv[1]}, ensure_ascii=False), flush=True)
+    except (No, ValueError, ArithmeticError, RecursionError, TypeError):
+        pass
+    print(json.dumps({"for": sys.argv[1]}, ensure_ascii=False))

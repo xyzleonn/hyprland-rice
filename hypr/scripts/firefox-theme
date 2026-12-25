@@ -1,0 +1,24 @@
+#!/usr/bin/env bash
+# firefox-theme [PROFILE]: puts the wallpaper colors, the font and the desktop's file dialog into Firefox.
+# Firefox reads all of it when it starts. Existing files of your own are kept.
+set -euo pipefail
+base=$HOME/.config/mozilla/firefox; [[ -d $base ]] || base=$HOME/.mozilla/firefox
+profile=${1:-}
+if [[ -z $profile ]]; then
+    name=$(sed -n 's/^Default=//p' "$base/installs.ini" 2>/dev/null | head -n1 || true)
+    [[ -n $name ]] || { echo "No Firefox profile yet. Start Firefox once, then run $0"; exit 0; }
+    profile=$base/$name
+fi
+mkdir -p "$profile/chrome"
+for f in userChrome.css userContent.css; do
+    if [[ -e $profile/chrome/$f && ! -L $profile/chrome/$f ]]; then echo "Left as it is: $profile/chrome/$f"; continue; fi
+    ln -sfn "$HOME/.local/state/rice/firefox/$f" "$profile/chrome/$f"
+done
+touch "$profile/user.js"
+pref() { grep -qF "\"$1\"" "$profile/user.js" || echo "user_pref(\"$1\", $2);" >> "$profile/user.js"; }
+pref toolkit.legacyUserProfileCustomizations.stylesheets true
+pref widget.use-xdg-desktop-portal.file-picker 1
+# the default font, websites can still bring their own
+for kind in serif sans-serif monospace; do
+    for script in x-western x-unicode x-cyrillic; do pref "font.name.$kind.$script" '"JetBrainsMono Nerd Font"'; done
+done

@@ -1,0 +1,65 @@
+#!/usr/bin/env bash
+# record area|screen [OUTPUT]   films into ~/Videos/Recordings until it gets SIGINT (quickshell/Recorder.qml)
+# record gif                    films an area without sound into a temporary file
+# record togif FILE             turns that file into a GIF in ~/Videos/Recordings and copies it
+# Prints "recording FILE" once it films. RICE_AUDIO=1 takes the sound of the computer along, RICE_VOICE=1 the microphone.
+# wf-recorder knows only one source of sound, so with the microphone gpu-screen-recorder films.
+set -uo pipefail
+say() { notify-send -a Recording -i media-record "$1" "$2"; }
+runtime=${XDG_RUNTIME_DIR:-/tmp}
+dir=$HOME/Videos/Recordings
+if [[ ${1:-} == togif ]]; then
+    command -v ffmpeg >/dev/null || { say "Cannot make GIF" "Install ffmpeg first."; exit 1; }
+    src=${2:-}
+    allowed=$(realpath -m -- "$runtime/rice-gif")
+    real=$(realpath -- "$src" 2>/dev/null) || { echo "invalid video path" >&2; exit 2; }
+    if [[ -z $src || -L $src || ! -f $src || ! -s $src || $real != *.mp4 || $real != "$allowed/"* ]]; then
+        echo "invalid video path" >&2
+        exit 2
+    fi
+    name=${real##*/}
+    out=$dir/${name%.mp4}.gif
+    mkdir -p "$dir"
+    if ! ffmpeg -v error -nostdin -y -t 30 -i "$real" -filter_complex "fps=15,scale='min(800,iw)':-1:flags=lanczos,split[a][b];[a]palettegen=stats_mode=diff[p];[b][p]paletteuse=dither=bayer:bayer_scale=5:diff_mode=rectangle" -loop 0 "$out"; then
+        # the video is not lost
+        rm -f -- "$out"
+        mv -- "$real" "${out%.gif}.mp4" && echo "${out%.gif}.mp4"
+        exit 1
+    fi
+    rm -f -- "$real"
+    # wl-copy stays in the background, it must not hold our output open
+    python3 -c 'import pathlib, sys; print(pathlib.Path(sys.argv[1]).as_uri(), end="\r\n")' "$out" | wl-copy --type text/uri-list >/dev/null 2>&1
+    echo "$out"
+    exit
+fi
+if [[ ${RICE_VOICE:-} == 1 && ${1:-} == @(area|screen) ]]; then
+    if command -v gpu-screen-recorder >/dev/null; then
+        if [[ $1 == area ]]; then g=$(slurp -d -f '%wx%h+%x+%y') || exit 0; args=(-w region -region "$g"); else args=(-w "${2:-screen}"); fi
+        voice=default_input
+        [[ ${RICE_AUDIO:-} != 1 ]] || voice="default_output|default_input"
+        mkdir -p "$dir"
+        file=$dir/$(date +%Y-%m-%d_%H-%M-%S).mp4
+        echo "recording $file"
+        exec gpu-screen-recorder "${args[@]}" -f 60 -c mp4 -ac aac -a "$voice" -o "$file"
+    fi
+    say "Without your voice" "Install gpu-screen-recorder to record the microphone."
+fi
+command -v wf-recorder >/dev/null || { say "Cannot record" "Install wf-recorder first."; exit 1; }
+args=(-r 60)
+case ${1:-} in
+    area) g=$(slurp -d) || exit 0; args+=(-g "$g") ;;
+    screen) [[ -z ${2:-} ]] || args+=(-o "$2") ;;
+    gif)
+        g=$(slurp -d) || exit 0
+        args=(-r 30 -g "$g")
+        dir=$runtime/rice-gif ;;
+    *) echo "record area|screen [OUTPUT] | gif | togif FILE" >&2; exit 2 ;;
+esac
+if [[ ${RICE_AUDIO:-} == 1 && $1 != gif ]]; then
+    sink=$(wpctl inspect @DEFAULT_AUDIO_SINK@ 2>/dev/null | sed -n 's/.*node\.name = "\(.*\)"/\1/p')
+    [[ -z $sink ]] || args+=("--audio=$sink.monitor")
+fi
+mkdir -p "$dir"
+file=$dir/$(date +%Y-%m-%d_%H-%M-%S).mp4
+echo "recording $file"
+exec wf-recorder "${args[@]}" -f "$file"

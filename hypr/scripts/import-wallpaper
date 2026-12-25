@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+# Takes a dropped file:// or http(s):// address, stores the picture in
+# ~/Pictures/Wallpapers and prints its path.
+set -euo pipefail
+
+dir=$HOME/Pictures/Wallpapers
+mkdir -p "$dir"
+fail() { notify-send -a Desktop -i dialog-error "Could not use this as wallpaper" "$1"; exit 1; }
+
+. "$(dirname "$(readlink -f "$0")")/picture.sh"
+take_picture "${1:-}"
+
+real=$(realpath -- "$src")
+if [[ $real == "$dir"/* || $real == /usr/share/wallpapers/* ]]; then echo "$real"; exit; fi
+
+name=$(basename -- "${1%%[?#]*}")
+[[ $1 == http* ]] || name=$(basename -- "$src")
+name=${name%.*}
+name=$(printf '%s' "$name" | tr -d '\000-\037\177' | sed 's/^[-. ]*//; s/ *$//')
+name=${name:0:80}
+out=$dir/${name:-wallpaper}.$ext
+n=2
+while [[ -e $out ]] && ! cmp -s -- "$src" "$out"; do out=$dir/${name:-wallpaper}-$((n++)).$ext; done
+[[ -e $out ]] || { cp -- "$src" "$out"; chmod 644 "$out"; }
+echo "$out"

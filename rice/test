@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+# Runs all tests side by side. The hook in rice/hooks calls it before every commit.
+cd "$(dirname "$(readlink -f "$0")")/tests" || exit 1
+out=$(mktemp -d); trap 'rm -rf -- "$out"' EXIT
+declare -A jobs
+for t in test_*.py; do python3 -B "$t" > "$out/$t" 2>&1 & jobs[$t]=$!; done
+bad=0
+for t in "${!jobs[@]}"; do
+    if wait "${jobs[$t]}"; then echo "ok      $t  $(grep -o '^Ran [0-9]* tests' "$out/$t")"; else bad=1; echo "FAILED  $t"; cat "$out/$t"; fi
+done
+exit $bad

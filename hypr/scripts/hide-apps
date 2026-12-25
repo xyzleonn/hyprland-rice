@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+# Hides apps from the launcher that are doubled or only for developers. They stay installed.
+# To show one again, delete its file in ~/.local/share/applications.
+set -euo pipefail
+to=$HOME/.local/share/applications
+mkdir -p "$to"
+for app in Alacritty rofi rofi-theme-selector discord foot-server footclient xfce4-about cachyos-hello \
+    assistant designer linguist qdbusviewer qv4l2 qvidcap lstopo xgps xgpsspeed; do
+    from=/usr/share/applications/$app.desktop
+    [[ -f $from && ! -e $to/$app.desktop ]] || continue
+    # only in the main group, not in the actions
+    sed '/^NoDisplay=/d; s/^\[Desktop Entry\]$/&\nNoDisplay=true/' "$from" > "$to/$app.desktop"
+done

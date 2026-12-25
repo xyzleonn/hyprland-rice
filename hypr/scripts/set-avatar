@@ -1,0 +1,24 @@
+#!/usr/bin/env bash
+# set-avatar ADDRESS   makes a picture the profile picture: cuts out the middle, saves it
+#                      as ~/.face and passes it on to the lock and login screen.
+# set-avatar --remove  goes back to the Arch logo.
+set -euo pipefail
+scripts=$(dirname "$(readlink -f "$0")")
+face=$HOME/.face
+fail() { notify-send -a Desktop -i dialog-error "Could not use this as profile picture" "$1"; exit 1; }
+
+if [[ ${1:-} == --remove ]]; then
+    rm -f -- "$face"
+else
+    . "$scripts/picture.sh"
+    take_picture "${1:-}"
+    new=$(mktemp "$face.XXXXXX")
+    trap 'rm -f -- "$new"; [[ $1 != http* ]] || rm -f -- "$src"' EXIT
+    # a name like "a.png[0]" or "x:y" means something else to magick, so it reads from stdin
+    magick "$ext:-" -auto-orient -resize 512x512^ -gravity center -extent 512x512 -strip "png:$new" < "$src" 2>/dev/null \
+        || fail "The picture seems to be broken."
+    chmod 644 "$new"
+    mv -T -- "$new" "$face"
+fi
+"$scripts/apply-lock"
+"$scripts/sync-login"

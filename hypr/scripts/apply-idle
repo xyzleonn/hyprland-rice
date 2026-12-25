@@ -1,0 +1,26 @@
+#!/usr/bin/env bash
+# Writes hypridle.conf from the settings and restarts hypridle.
+set -euo pipefail
+json=$HOME/.config/rice/settings.json
+get() { jq -r ".$1 // $2" "$json" 2>/dev/null || echo "$2"; }
+lock=$(get lockAfter 10) off=$(get screenOffAfter 11) sleep=$(get suspendAfter 0)
+[[ $lock =~ ^[0-9]+$ && $off =~ ^[0-9]+$ && $sleep =~ ^[0-9]+$ ]] || exit 1
+
+{
+    cat <<'CONF'
+# Written by the settings window (Lock & screen off).
+general {
+    lock_cmd = ~/.config/hypr/scripts/lock
+    before_sleep_cmd = loginctl lock-session
+    after_sleep_cmd = hyprctl dispatch 'hl.dsp.dpms({ action = "enable" })'
+}
+CONF
+    [[ $lock == 0 ]] || printf '\nlistener {\n    timeout = %d\n    on-timeout = loginctl lock-session\n}\n' $((lock * 60))
+    [[ $off == 0 ]] || printf "\nlistener {\n    timeout = %d\n    on-timeout = hyprctl dispatch 'hl.dsp.dpms({ action = \"disable\" })'\n    on-resume = hyprctl dispatch 'hl.dsp.dpms({ action = \"enable\" })'\n}\n" $((off * 60))
+    [[ $sleep == 0 ]] || printf '\nlistener {\n    timeout = %d\n    on-timeout = systemctl suspend\n}\n' $((sleep * 60))
+} > "$HOME/.config/hypr/hypridle.conf"
+
+if [[ -n ${WAYLAND_DISPLAY:-} ]]; then
+    pkill -u "$UID" -x hypridle || true
+    setsid -f hypridle >/dev/null 2>&1
+fi

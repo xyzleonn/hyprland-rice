@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+# Screen sharing: asks in the desktop shell what to share, see quickshell/Share.qml.
+# The portal starts this (hypr/xdph.conf, written by rice/setup) and reads the answer from the output.
+set -u
+allow=false; [[ ${1:-} != --allow-token ]] || allow=true
+dir=$(mktemp -d "${XDG_RUNTIME_DIR:-/tmp}/rice-share-XXXXXX") || exit 1
+trap 'rm -rf -- "$dir"' EXIT
+mkfifo "$dir/answer"
+
+# no shell, or an older one: the window that comes with the portal
+[[ $(timeout 3 qs ipc call share ask "$dir/answer" "${XDPH_WINDOW_SHARING_LIST:-}" "${XDPH_OUTPUT_SHARING_LIST:-}" "$allow" 2>/dev/null) == ok ]] ||
+    { rm -rf -- "$dir"; exec hyprland-share-picker "$@"; }
+
+read -r answer < "$dir/answer" || true
+if [[ $answer == */area ]]; then
+    sleep 0.35 # until the menu is gone
+    area=$(slurp -f '%o@%X,%Y,%W,%H') || exit 0
+    answer=${answer%area}region:$area
+fi
+[[ -z $answer ]] || echo "[SELECTION]$answer"

@@ -1,0 +1,9 @@
+.DS_Store
+*.swp
+*.tmp
+*.log
+__pycache__/
+*.py[cod]
+# yours alone: settings hold the city for the weather, profiles your look
+rice/settings.json
+rice/profiles/

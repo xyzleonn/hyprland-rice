@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+# Cursor theme and size for Hyprland and GTK apps. Apps that are open may need a restart.
+set -euo pipefail
+json=$HOME/.config/rice/settings.json
+theme=$(jq -r '.cursorTheme // ""' "$json") size=$(jq -r '.cursorSize // 24' "$json")
+[[ -n $theme ]] || theme=Adwaita
+[[ $size =~ ^[0-9]+$ ]] || size=24
+hyprctl setcursor "$theme" "$size" >/dev/null
+gsettings set org.gnome.desktop.interface cursor-theme "$theme"
+gsettings set org.gnome.desktop.interface cursor-size "$size"

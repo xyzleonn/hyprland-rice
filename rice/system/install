@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+# Boot screen and login screen. Both belong to root, so this needs sudo:
+#   sudo ~/.config/rice/system/install          put them in place
+#   sudo ~/.config/rice/system/install undo     back to what was there before
+set -euo pipefail
+here=$(cd "$(dirname "$(readlink -f "$0")")" && pwd)
+theme=/usr/share/plymouth/themes/rice-arch
+greeter=/etc/greetd/rice
+conf=/etc/plymouth/plymouthd.conf
+keep=/var/lib/rice-system-before
+[[ $EUID == 0 ]] || { echo "Please run: sudo $0 ${1:-}" >&2; exit 1; }
+
+rebuild() {
+    echo "Building the boot image, this takes a moment."
+    if command -v limine-mkinitcpio >/dev/null; then limine-mkinitcpio; else mkinitcpio -P; fi
+}
+case ${1:-install} in
+install)
+    for f in "$here"/boot/rice-arch/{rice-arch.plymouth,rice-arch.script,frame-0.png,frame-35.png} "$here"/greeter/{shell.qml,start}; do
+        [[ -f $f ]] || { echo "Missing: $f" >&2; exit 1; }
+    done
+    if [[ ! -d $keep ]]; then # only the first run saves, so a second one does not lose the original
+        mkdir -p "$keep"
+        cp -a "$greeter" "$keep/greeter"
+        [[ ! -f $conf ]] || cp -a "$conf" "$keep/plymouthd.conf"
+    fi
+    install -d -m 755 "$theme"
+    install -m 644 "$here"/boot/rice-arch/* "$theme/"
+    install -m 644 "$here/greeter/shell.qml" "$greeter/shell.qml"
+    printf '[Daemon]\nTheme=rice-arch\nUseSimpledrm=1\n' > "$conf"
+    rebuild
+    echo "Done. You see it at the next start. Undo: sudo $0 undo" ;;
+undo)
+    [[ -d $keep ]] || { echo "Nothing to undo." >&2; exit 1; }
+    install -m 644 "$keep/greeter/shell.qml" "$greeter/shell.qml"
+    if [[ -f $keep/plymouthd.conf ]]; then cp -a "$keep/plymouthd.conf" "$conf"; else rm -f "$conf"; fi
+    rebuild
+    rm -rf "$theme" "$keep"
+    echo "Done, everything is as before." ;;
+*) echo "usage: $0 [install|undo]" >&2; exit 2 ;;
+esac

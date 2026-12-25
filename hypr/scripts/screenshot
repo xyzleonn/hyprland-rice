@@ -1,0 +1,77 @@
+#!/usr/bin/env bash
+# screenshot copy|edit|text|color|save|screen [OUTPUT]
+# The preview in the corner uses: screenshot annotate|put|keep FILE
+set -euo pipefail
+
+runtime=${XDG_RUNTIME_DIR:-/tmp}
+tmp_dir=$runtime/rice-shot
+dir=$HOME/Pictures/Screenshots
+file=$dir/$(date +%Y-%m-%d_%H-%M-%S).png
+say() { notify-send -a Screenshot -i "${3:-applets-screenshooter}" "$1" "$2"; }
+area() { local g; g=$(slurp -d) || exit 0; sleep 0.1; grim -g "$g" "$1"; }
+shell() { timeout 2 qs ipc call shot "$@" 2>/dev/null; }
+# the preview in the corner, a notification if the shell does not show it: done_ FILE SAVED SUMMARY BODY [ICON]
+done_() { [[ $(shell taken "$1" "$2") == ok ]] || say "$3" "$4" "${5:-}"; }
+annotate() { mkdir -p "$dir"; satty --filename "$1" --output-filename "$file" --copy-command wl-copy --early-exit; }
+check_file() {
+    local src=${1:-} real allowed_tmp allowed_dir
+    [[ -n $src && ! -L $src && -f $src && -s $src ]] || return 1
+    real=$(realpath -- "$src" 2>/dev/null) || return 1
+    allowed_tmp=$(realpath -m -- "$tmp_dir")
+    allowed_dir=$(realpath -m -- "$dir")
+    [[ $real == "$allowed_tmp/"* || $real == "$allowed_dir/"* ]] || return 1
+    printf '%s\n' "$real"
+}
+
+# an old preview must not be in the new picture
+case ${1:-copy} in
+    copy|edit|text|color|save|screen) shell hide >/dev/null || true ;;
+esac
+
+case ${1:-copy} in
+    copy)
+        # a file for the preview, only the last one is kept
+        tmp=$tmp_dir
+        pic=$tmp/${file##*/}
+        mkdir -p "$tmp"
+        area "$pic"
+        wl-copy --type image/png < "$pic"
+        find "$tmp" -type f ! -name "${pic##*/}" -delete
+        done_ "$pic" false "Copied" "The picture is in the clipboard." ;;
+    edit)
+        mkdir -p "$dir"
+        area - | annotate - ;;
+    annotate)
+        pic=$(check_file "${2:-}") || { echo "invalid screenshot path" >&2; exit 2; }
+        annotate "$pic" ;;
+    put)
+        pic=$(check_file "${2:-}") || { echo "invalid screenshot path" >&2; exit 2; }
+        wl-copy --type image/png < "$pic" >/dev/null 2>&1 ;;
+    keep)
+        pic=$(check_file "${2:-}") || { echo "invalid screenshot path" >&2; exit 2; }
+        mkdir -p "$dir"
+        cp -- "$pic" "$dir/${pic##*/}"
+        printf '%s\n' "$dir/${pic##*/}" ;;
+    text)
+        tmp=$(mktemp --tmpdir rice-XXXXXX.png)
+        trap 'rm -f -- "$tmp"' EXIT
+        area "$tmp"
+        # every language that is installed, more with: sudo pacman -S tesseract-data-fra
+        langs=$(tesseract --list-langs 2>/dev/null | sed 1d | grep -vx osd | paste -sd+)
+        # larger letters read better
+        text=$(tesseract "$tmp" - -l "$langs" --dpi 150 2>/dev/null | sed -e 's/\f//g' | sed -e :a -e '/^\n*$/{$d;N;ba' -e '}')
+        if [[ -z ${text//[[:space:]]/} ]]; then say "No text found" "Try a larger area."; exit 0; fi
+        printf '%s' "$text" | wl-copy
+        say "Text copied" "${text:0:120}" ;;
+    color)
+        g=$(slurp -p) || exit 0
+        sleep 0.1
+        # a picture of one point, its last three bytes are the color
+        color=$(grim -g "$g" -t ppm - | tail -c 3 | od -An -tx1 | tr -d ' \n')
+        [[ $color =~ ^[0-9a-f]{6}$ ]] || { say "No color found" "Try again."; exit 1; }
+        printf '#%s' "$color" | wl-copy
+        say "Copied #$color" "Type it in the launcher for RGB and HSL." ;;
+    save) mkdir -p "$dir"; area "$file"; done_ "$file" true "Saved" "$file" "$file" ;;
+    screen) mkdir -p "$dir"; sleep 0.1; grim ${2:+-o "$2"} "$file"; done_ "$file" true "Saved" "$file" "$file" ;;
+    *) echo "screenshot copy|edit|text|color|save|screen [OUTPUT]" >&2; exit 2 ;;
+esac

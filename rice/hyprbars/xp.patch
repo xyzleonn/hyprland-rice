@@ -1,0 +1,469 @@
+diff --git a/hyprbars/Makefile b/hyprbars/Makefile
+index 59c7a93..4d377f2 100644
+--- a/hyprbars/Makefile
++++ b/hyprbars/Makefile
+@@ -7,10 +7,10 @@ endif
+ 
+ CXXFLAGS ?= -O2
+ CXXFLAGS += -shared -fPIC -std=c++2b -Wno-c++11-narrowing
+-INCLUDES = `pkg-config --cflags pixman-1 libdrm hyprland libinput libudev wayland-server xkbcommon`
+-LIBS =
++INCLUDES = `pkg-config --cflags pixman-1 cairo libdrm hyprland libinput libudev wayland-server xkbcommon`
++LIBS = `pkg-config --libs cairo`
+ 
+-SRC = main.cpp barDeco.cpp BarPassElement.cpp
++SRC = main.cpp barDeco.cpp BarPassElement.cpp xp.cpp
+ TARGET = hyprbars.so
+ 
+ all: $(TARGET)
+diff --git a/hyprbars/barDeco.cpp b/hyprbars/barDeco.cpp
+index 218b809..146f051 100644
+--- a/hyprbars/barDeco.cpp
++++ b/hyprbars/barDeco.cpp
+@@ -158,6 +158,14 @@ void CHyprBar::onTouchUp(Event::SCallbackInfo& info, ITouch::SUpEvent e) {
+ }
+ 
+ void CHyprBar::onMouseMove(Vector2D coords) {
++    if (g_pGlobalState->config.xp->value()) {
++        const int HOVER = xpButtonAt();
++        if (HOVER != m_xpHover) {
++            m_xpHover = HOVER;
++            damageEntire();
++        }
++    }
++
+     // ensure proper redraws of button icons on hover when using hardware cursors
+     if (g_pGlobalState->config.iconOnHover->value())
+         damageOnButtonHover();
+@@ -262,6 +270,13 @@ void CHyprBar::handleDownEvent(Event::SCallbackInfo& info, std::optional<ITouch:
+     if (doButtonPress(BARPADDING, BARBUTTONPADDING, HEIGHT, COORDS, BUTTONSRIGHT))
+         return;
+ 
++    if (g_pGlobalState->config.xp->value() && std::chrono::duration_cast<std::chrono::milliseconds>(Time::steadyNow() - m_lastMouseDown).count() < 400) {
++        m_lastMouseDown = {};
++        m_bDragPending  = false;
++        xpToggleMaximized();
++        return;
++    }
++
+     if (!ON_DOUBLE_CLICK.empty() &&
+         std::chrono::duration_cast<std::chrono::milliseconds>(Time::steadyNow() - m_lastMouseDown).count() < 400 /* Arbitrary delay I found suitable */) {
+         Config::Supplementary::executor()->spawn(ON_DOUBLE_CLICK);
+@@ -341,6 +356,13 @@ bool CHyprBar::doButtonPress(Config::INTEGER barPadding, Config::INTEGER barButt
+         Vector2D   currentPos = Vector2D{(BUTTONSRIGHT ? BARBUF.x - barButtonPadding - b.size - offset : offset), (BARBUF.y - b.size) / 2.0}.floor();
+ 
+         if (VECINRECT(COORDS, currentPos.x, currentPos.y, currentPos.x + b.size + barButtonPadding, currentPos.y + b.size)) {
++            if (g_pGlobalState->config.xp->value() && b.cmd.empty()) {
++                if (b.icon == "close")
++                    (void)Config::Actions::closeWindow(m_pWindow.lock());
++                else
++                    xpToggleMaximized();
++                return true;
++            }
+             // hit on close
+             Config::Supplementary::executor()->spawn(b.cmd);
+             return true;
+@@ -369,7 +391,8 @@ void CHyprBar::renderBarTitle(const Vector2D& bufferSize, const float scale) {
+     const auto scaledButtonsSize = buttonSizes * scale;
+     const auto scaledBarPadding  = BARPADDING * scale;
+     const int  paddingTotal      = scaledBarPadding * 2 + scaledButtonsSize + (ALIGN != "left" ? scaledButtonsSize : 0);
+-    const int  maxWidth          = std::clamp(sc<int>(bufferSize.x - paddingTotal), 0, INT_MAX);
++    const int  heart             = g_pGlobalState->config.xp->value() ? std::round(27 * scale) : 0;
++    const int  maxWidth          = std::clamp(sc<int>(bufferSize.x - paddingTotal - heart), 0, INT_MAX);
+ 
+     if (m_szLastTitle.empty() || maxWidth < 1) {
+         m_pTextTex = nullptr;
+@@ -527,6 +550,8 @@ void CHyprBar::renderPass(Render::CRenderContext& ctx, PHLMONITOR pMonitor, cons
+     const auto  ENABLEBLUR        = g_pGlobalState->config.barBlur->value();
+     const auto  INACTIVECOLOR     = g_pGlobalState->config.inactiveButtonColor->value();
+ 
++    const bool  XPLOOK            = g_pGlobalState->config.xp->value();
++
+     if (INACTIVECOLOR > 0) {
+         bool currentWindowFocus = PWINDOW == Desktop::focusState()->window();
+         if (currentWindowFocus != m_bWindowHasFocus) {
+@@ -535,7 +560,8 @@ void CHyprBar::renderPass(Render::CRenderContext& ctx, PHLMONITOR pMonitor, cons
+         }
+     }
+ 
+-    const CHyprColor DEST_COLOR = m_bForcedBarColor.value_or(configColor(BARCOLOR));
++    const CHyprColor DEST_COLOR = m_bForcedBarColor.value_or(
++        configColor(XPLOOK && PWINDOW != Desktop::focusState()->window() ? g_pGlobalState->config.xpInactive->value() : BARCOLOR));
+     if (DEST_COLOR != m_cRealBarColor->goal())
+         *m_cRealBarColor = DEST_COLOR;
+ 
+@@ -573,7 +599,7 @@ void CHyprBar::renderPass(Render::CRenderContext& ctx, PHLMONITOR pMonitor, cons
+ 
+     g_pHyprOpenGL->scissor(ctx, titleBarBox);
+ 
+-    if (ROUNDING) {
++    if (ROUNDING && !XPLOOK) {
+         // the +1 is a shit garbage temp fix until renderRect supports an alpha matte
+         CBox windowBox = {PWINDOW->position(Desktop::View::IGeometric::GEOMETRIC_CURRENT).x + PWINDOW->presentation().floatingOffset().x - pMonitor->m_position.x + 1,
+                           PWINDOW->position(Desktop::View::IGeometric::GEOMETRIC_CURRENT).y + PWINDOW->presentation().floatingOffset().y - pMonitor->m_position.y + 1,
+@@ -604,7 +630,22 @@ void CHyprBar::renderPass(Render::CRenderContext& ctx, PHLMONITOR pMonitor, cons
+         glStencilOp(GL_KEEP, GL_KEEP, GL_REPLACE);
+     }
+ 
+-    if (SHOULDBLUR)
++    if (XPLOOK) {
++        const double SCALE = pMonitor->m_scale;
++        const auto   SIZE  = PWINDOW->size(Desktop::View::IGeometric::GEOMETRIC_CURRENT);
++        const auto   POS   = PWINDOW->position(Desktop::View::IGeometric::GEOMETRIC_CURRENT) + PWINDOW->presentation().floatingOffset() - pMonitor->m_position + WORKSPACEOFFSET;
++        const int    BAR   = std::max(1, sc<int>(std::round(BARBUF.y)));
++        const int    BELOW = ROUNDING > 0 ? std::ceil((PWINDOW->presentation().borderSize() + PWINDOW->presentation().rounding()) * SCALE) : 0;
++        // the cut lies under the border, or just under the window when there is none
++        const double OUT = PWINDOW->presentation().borderSize() > 1 ? 1 : -1;
++        CBox window = CBox{POS.x - OUT, POS.y - OUT, SIZE.x + 2 * OUT, SIZE.y + 2 * OUT}.scale(SCALE).round();
++        window.translate(-titleBarBox.pos());
++        titleBarBox.h = std::min(sc<double>(BAR + BELOW), BAR + std::max(0.0, window.h / 2));
++        XP::gloss(m_xpGloss, m_cRealBarColor->value(),
++                  {.w = sc<int>(titleBarBox.w), .h = sc<int>(titleBarBox.h), .bar = BAR, .round = sc<int>(scaledRounding), .window = window,
++                   .windowRound = sc<int>(std::round(PWINDOW->presentation().rounding() * SCALE))});
++        g_pHyprOpenGL->renderTexture(ctx, m_xpGloss.tex, titleBarBox, {.a = a});
++    } else if (SHOULDBLUR)
+         g_pHyprOpenGL->renderRect(
+             ctx, titleBarBox, color,
+             CHyprOpenGLImpl::SRectRenderData{.round = sc<int>(scaledRounding), .roundingPower = m_pWindow->presentation().roundingPower(), .blur = true, .blurA = a});
+@@ -622,7 +663,7 @@ void CHyprBar::renderPass(Render::CRenderContext& ctx, PHLMONITOR pMonitor, cons
+         m_iLastScaledTextSize = SCALEDTEXTSIZE;
+     }
+ 
+-    if (ROUNDING) {
++    if (ROUNDING && !XPLOOK) {
+         // cleanup stencil
+         glClearStencil(0);
+         glClear(GL_STENCIL_BUFFER_BIT);
+@@ -645,7 +686,7 @@ void CHyprBar::renderPass(Render::CRenderContext& ctx, PHLMONITOR pMonitor, cons
+         const auto scaledBorderSize  = PWINDOW->presentation().borderSize() * pMonitor->m_scale;
+         const auto scaledButtonsSize = buttonSizes * pMonitor->m_scale;
+         const auto scaledBarPadding  = BARPADDING * pMonitor->m_scale;
+-        const auto xOffset           = ALIGN == "left" ? std::round(scaledBarPadding + (BUTTONSRIGHT ? 0 : scaledButtonsSize)) :
++        const auto xOffset           = ALIGN == "left" ? std::round(scaledBarPadding + (BUTTONSRIGHT ? 0 : scaledButtonsSize) + (XPLOOK ? 27 * pMonitor->m_scale : 0)) :
+                                                          std::round(((BARBUF.x - scaledBorderSize) / 2.0 - m_pTextTex->m_size.x / 2.0));
+         const auto yOffset           = std::round((BARBUF.y - m_pTextTex->m_size.y) / 2.0);
+         CBox       titleBox          = {textBox.x + xOffset, textBox.y + yOffset, m_pTextTex->m_size.x, m_pTextTex->m_size.y};
+@@ -653,12 +694,21 @@ void CHyprBar::renderPass(Render::CRenderContext& ctx, PHLMONITOR pMonitor, cons
+         g_pHyprOpenGL->renderTexture(ctx, m_pTextTex, titleBox, {.a = a});
+     }
+ 
+-    renderBarButtons(ctx, &textBox, pMonitor->m_scale, a);
++    if (XPLOOK) {
++        XP::heart(m_xpHeart, m_bForcedTitleColor.value_or(configColor(g_pGlobalState->config.textColor->value())), std::max(1, sc<int>(std::round(2 * pMonitor->m_scale))));
++        const auto SIZE = m_xpHeart.tex->m_size;
++        const CBox BOX  = {textBox.x + std::round((g_pGlobalState->config.barPadding->value() + 5) * pMonitor->m_scale), textBox.y + std::round((BARBUF.y - SIZE.y) / 2.0), SIZE.x, SIZE.y};
++        if (BOX.x + BOX.w < textBox.x + BARBUF.x - 60 * pMonitor->m_scale)
++            g_pHyprOpenGL->renderTexture(ctx, m_xpHeart.tex, BOX, {.a = a});
++        xpRenderButtons(ctx, textBox, pMonitor->m_scale, a);
++    } else
++        renderBarButtons(ctx, &textBox, pMonitor->m_scale, a);
+     m_bButtonsDirty = false;
+ 
+     g_pHyprOpenGL->scissor(ctx, nullptr);
+ 
+-    renderBarButtonsText(ctx, &textBox, pMonitor->m_scale, a);
++    if (!XPLOOK)
++        renderBarButtonsText(ctx, &textBox, pMonitor->m_scale, a);
+ 
+     m_bWindowSizeChanged = false;
+     m_bTitleColorChanged = false;
+@@ -772,3 +822,48 @@ void CHyprBar::damageOnButtonHover() {
+         offset += BARBUTTONPADDING + b.size;
+     }
+ }
++
++
++// ---- Kawaii XP look ----
++
++int CHyprBar::xpButtonAt() {
++    const auto COORDS = cursorRelativeToBar();
++    const auto WIDTH  = assignedBoxGlobal().w;
++    const auto HEIGHT = g_pGlobalState->config.barHeight->value();
++    const auto GAP    = g_pGlobalState->config.barButtonPadding->value();
++    if (!VECINRECT(COORDS, 0, 0, WIDTH, HEIGHT) || !inputIsValid())
++        return -1;
++
++    // the same places as in doButtonPress
++    float offset = g_pGlobalState->config.barPadding->value();
++    for (size_t i = 0; i < g_pGlobalState->buttons.size(); ++i) {
++        const auto   SIZE = g_pGlobalState->buttons[i].size;
++        const double X = std::floor(WIDTH - GAP - SIZE - offset), Y = std::floor((HEIGHT - SIZE) / 2.0);
++        if (VECINRECT(COORDS, X, Y, X + SIZE + GAP, Y + SIZE))
++            return i;
++        offset += GAP + SIZE;
++    }
++    return -1;
++}
++
++void CHyprBar::xpToggleMaximized() {
++    const auto WINDOW = m_pWindow.lock();
++    const bool IS     = Fullscreen::controller()->getFullscreenModes(WINDOW).internal == Fullscreen::FSMODE_MAXIMIZED;
++    Fullscreen::controller()->setFullscreenMode(WINDOW, IS ? Fullscreen::FSMODE_NONE : Fullscreen::FSMODE_MAXIMIZED);
++}
++
++void CHyprBar::xpRenderButtons(Render::CRenderContext& ctx, const CBox& bar, float scale, float a) {
++    const auto GAP   = g_pGlobalState->config.barButtonPadding->value();
++    const auto COUNT = getVisibleButtonCount(GAP, g_pGlobalState->config.barPadding->value(), Vector2D{bar.w, bar.h}, scale);
++    m_xpButtons.resize(COUNT);
++
++    double right = bar.x + bar.w - g_pGlobalState->config.barPadding->value() * scale;
++    for (size_t i = 0; i < COUNT; ++i) {
++        const auto& B    = g_pGlobalState->buttons[i];
++        const int   SIZE = std::max(4, sc<int>(std::round(B.size * scale)));
++        XP::button(m_xpButtons[i], B.icon, B.bgcol, B.fgcol, SIZE, sc<int>(i) == m_xpHover);
++        const CBox BOX = {std::round(right - SIZE), std::round(bar.y + (bar.h - SIZE) / 2.0), sc<double>(SIZE), sc<double>(SIZE)};
++        g_pHyprOpenGL->renderTexture(ctx, m_xpButtons[i].tex, BOX, {.a = a});
++        right -= SIZE + GAP * scale;
++    }
++}
+diff --git a/hyprbars/barDeco.hpp b/hyprbars/barDeco.hpp
+index 5b6a35e..82af021 100644
+--- a/hyprbars/barDeco.hpp
++++ b/hyprbars/barDeco.hpp
+@@ -12,6 +12,7 @@
+ #include <hyprland/src/helpers/time/Time.hpp>
+ #include <hyprland/src/helpers/signal/Signal.hpp>
+ #include "globals.hpp"
++#include "xp.hpp"
+ 
+ #define private public
+ #include <hyprland/src/managers/input/InputManager.hpp>
+@@ -101,6 +102,14 @@ class CHyprBar : public IHyprWindowDecoration {
+ 
+     CBox assignedBoxGlobal();
+ 
++    // Kawaii XP look
++    int                       xpButtonAt();
++    void                      xpToggleMaximized();
++    void                      xpRenderButtons(Render::CRenderContext& ctx, const CBox& bar, float scale, float a);
++    XP::SPicture              m_xpGloss, m_xpHeart;
++    std::vector<XP::SPicture> m_xpButtons;
++    int                       m_xpHover = -1;
++
+     CHyprSignalListener m_pMouseButtonCallback;
+     CHyprSignalListener m_pTouchDownCallback;
+     CHyprSignalListener m_pTouchUpCallback;
+diff --git a/hyprbars/globals.hpp b/hyprbars/globals.hpp
+index 2911644..96c766a 100644
+--- a/hyprbars/globals.hpp
++++ b/hyprbars/globals.hpp
+@@ -33,13 +33,13 @@ struct SGlobalState {
+     uint32_t                  titleColorRuleIdx = 0;
+ 
+     struct {
+-        SP<Config::Values::CColorValue>      barColor, textColor, inactiveButtonColor;
++        SP<Config::Values::CColorValue>      barColor, textColor, xpInactive, inactiveButtonColor;
+         SP<Config::Values::CIntValue>        barHeight;
+         SP<Config::Values::CIntValue>        barTextSize;
+         SP<Config::Values::CFontWeightValue> barTextWeight;
+         SP<Config::Values::CIntValue>        barPadding;
+         SP<Config::Values::CIntValue>        barButtonPadding;
+-        SP<Config::Values::CBoolValue>       barBlur, barTitleEnabled, barPartOfWindow, barPrecedenceOverBorder, enabled, iconOnHover, buttonsOnHover;
++        SP<Config::Values::CBoolValue>       barBlur, barTitleEnabled, barPartOfWindow, barPrecedenceOverBorder, enabled, iconOnHover, buttonsOnHover, xp;
+         SP<Config::Values::CStringValue>     barTextFont, barTextAlign, barButtonsAlignment, onDoubleClick;
+     } config;
+ };
+diff --git a/hyprbars/main.cpp b/hyprbars/main.cpp
+index 3d88b57..97eca6c 100644
+--- a/hyprbars/main.cpp
++++ b/hyprbars/main.cpp
+@@ -31,6 +31,9 @@ APICALL EXPORT std::string PLUGIN_API_VERSION() {
+ }
+ 
+ static void onNewWindow(PHLWINDOW window) {
++    if (window->backend().traits().overrideRedirect) // menus and tooltips of X11 apps
++        return;
++
+     if (true) {
+         if (std::ranges::any_of(window->presentation().decorations(), [](const auto& d) { return d->getDisplayName() == "Hyprbar"; }))
+             return;
+@@ -197,6 +200,11 @@ APICALL EXPORT PLUGIN_DESCRIPTION_INFO PLUGIN_INIT(HANDLE handle) {
+         "plugin:hyprbars:buttons_on_hover", "Whether the buttons are only drawn while the cursor is over the bar", false);
+     g_pGlobalState->config.onDoubleClick       = makeShared<Config::Values::CStringValue>("plugin:hyprbars:on_double_click", "Action to execute on double click of the bar", "");
+ 
++    g_pGlobalState->config.xp         = makeShared<Config::Values::CBoolValue>("plugin:hyprbars:xp", "Kawaii XP look", false);
++    g_pGlobalState->config.xpInactive = makeShared<Config::Values::CColorValue>("plugin:hyprbars:xp_inactive_color", "Bar color of windows behind, with the XP look", 0xff888888);
++    HyprlandAPI::addConfigValueV2(PHANDLE, g_pGlobalState->config.xp);
++    HyprlandAPI::addConfigValueV2(PHANDLE, g_pGlobalState->config.xpInactive);
++
+     HyprlandAPI::addConfigValueV2(PHANDLE, g_pGlobalState->config.barColor);
+     HyprlandAPI::addConfigValueV2(PHANDLE, g_pGlobalState->config.textColor);
+     HyprlandAPI::addConfigValueV2(PHANDLE, g_pGlobalState->config.inactiveButtonColor);
+diff --git a/hyprbars/xp.cpp b/hyprbars/xp.cpp
+new file mode 100644
+index 0000000..5a7358f
+--- /dev/null
++++ b/hyprbars/xp.cpp
+@@ -0,0 +1,139 @@
++#include "xp.hpp"
++
++#include <hyprland/src/render/Renderer.hpp>
++#include <algorithm>
++#include <cmath>
++#include <format>
++
++using std::clamp;
++
++// Same steps as Qt.darker and Qt.lighter in the shell: the HSV value times or divided by f.
++static CHyprColor shade(const CHyprColor& c, double f) {
++    const double top = std::max({c.r, c.g, c.b});
++    double       r = c.r * f, g = c.g * f, b = c.b * f;
++    if (top * f > 1) { // Qt takes what is too bright off the saturation
++        const double low = std::min({c.r, c.g, c.b});
++        const double sat = top > 0 ? (top - low) / top : 0, left = clamp(sat - (top * f - 1), 0.0, 1.0);
++        auto         move = [&](double v) { return sat > 0 ? 1 - (top - v) / top / sat * left : 1.0; };
++        r = move(c.r), g = move(c.g), b = move(c.b);
++    }
++    return CHyprColor(clamp(r, 0.0, 1.0), clamp(g, 0.0, 1.0), clamp(b, 0.0, 1.0), 1.0);
++}
++
++static std::string id(const CHyprColor& c) {
++    return std::format("{:08x}", c.getAsHex());
++}
++
++namespace {
++    struct SCanvas {
++        cairo_surface_t* surface;
++        cairo_t*         cr;
++        SCanvas(int w, int h) : surface(cairo_image_surface_create(CAIRO_FORMAT_ARGB32, w, h)), cr(cairo_create(surface)) {}
++        ~SCanvas() {
++            cairo_destroy(cr);
++            cairo_surface_destroy(surface);
++        }
++        SCanvas(const SCanvas&)            = delete;
++        SCanvas& operator=(const SCanvas&) = delete;
++        void ink(const CHyprColor& c) { cairo_set_source_rgba(cr, c.r, c.g, c.b, 1); }
++        SP<Render::ITexture> texture() {
++            cairo_surface_flush(surface);
++            return g_pHyprRenderer->createTexture(surface);
++        }
++    };
++}
++
++static void stop(cairo_pattern_t* p, double at, const CHyprColor& c) {
++    cairo_pattern_add_color_stop_rgb(p, at, c.r, c.g, c.b);
++}
++
++static bool fresh(XP::SPicture& pic, std::string key) {
++    if (pic.tex && pic.key == key)
++        return true;
++    pic.key = std::move(key);
++    return false;
++}
++
++static void rounded(cairo_t* cr, const CBox& b, double r, double bottom) {
++    r      = clamp(r, 0.0, std::min(b.w, b.h) / 2);
++    bottom = std::min(bottom, r);
++    cairo_new_sub_path(cr);
++    cairo_arc(cr, b.x + b.w - r, b.y + r, r, -M_PI / 2, 0);
++    cairo_arc(cr, b.x + b.w - bottom, b.y + b.h - bottom, bottom, 0, M_PI / 2);
++    cairo_arc(cr, b.x + bottom, b.y + b.h - bottom, bottom, M_PI / 2, M_PI);
++    cairo_arc(cr, b.x + r, b.y + r, r, M_PI, 3 * M_PI / 2);
++    cairo_close_path(cr);
++}
++
++void XP::gloss(SPicture& pic, const CHyprColor& c, const SShape& s) {
++    if (fresh(pic, std::format("{} {} {} {} {} {} {} {} {} {}", id(c), s.w, s.h, s.bar, s.round, s.window.x, s.window.y, s.window.w, s.window.h, s.windowRound)))
++        return;
++    SCanvas to(s.w, s.h);
++    auto*   p = cairo_pattern_create_linear(0, 0, 0, s.bar);
++    stop(p, 0, shade(c, 1 / 1.1));
++    stop(p, 0.12, shade(c, 1.15));
++    stop(p, 0.35, c);
++    stop(p, 0.85, c);
++    stop(p, 1, shade(c, 1 / 1.3));
++    rounded(to.cr, {0, 0, sc<double>(s.w), sc<double>(s.h)}, s.round, 0);
++    cairo_set_source(to.cr, p);
++    cairo_fill(to.cr);
++    cairo_pattern_destroy(p);
++    if (s.window.w > 0 && s.window.h > 0 && s.h > s.bar) {
++        cairo_set_operator(to.cr, CAIRO_OPERATOR_CLEAR);
++        rounded(to.cr, s.window, s.windowRound, s.windowRound);
++        cairo_fill(to.cr);
++    }
++    pic.tex = to.texture();
++}
++
++void XP::heart(SPicture& pic, const CHyprColor& ink, int dot) {
++    static constexpr const char* ROWS[] = {".##.##.", "#######", "#######", ".#####.", "..###..", "...#..."};
++    if (fresh(pic, std::format("{} {}", id(ink), dot)))
++        return;
++    SCanvas to(7 * dot, 6 * dot);
++    to.ink(ink);
++    for (int y = 0; y < 6; ++y)
++        for (int x = 0; x < 7; ++x)
++            if (ROWS[y][x] == '#')
++                cairo_rectangle(to.cr, x * dot, y * dot, dot, dot);
++    cairo_fill(to.cr);
++    pic.tex = to.texture();
++}
++
++void XP::button(SPicture& pic, const std::string& icon, const CHyprColor& c, const CHyprColor& ink, int size, bool hover) {
++    if (fresh(pic, std::format("{} {} {} {} {}", icon, id(c), id(ink), size, hover)))
++        return;
++    SCanvas      to(size, size);
++    auto*        cr   = to.cr;
++    const double unit = size / 22.0, line = std::max(1.0, std::round(unit)), in = line / 2, r = 4 * unit, end = size - in;
++
++    rounded(cr, {in, in, end - in, end - in}, r, r);
++
++    auto* p = cairo_pattern_create_linear(0, 0, 0, size);
++    stop(p, 0, shade(c, hover ? 1.25 : 1.1));
++    stop(p, 1, shade(c, 1 / 1.25));
++    cairo_set_source(cr, p);
++    cairo_fill_preserve(cr);
++    cairo_pattern_destroy(p);
++    to.ink(ink);
++    cairo_set_line_width(cr, line);
++    cairo_stroke(cr);
++
++    if (icon == "close") {
++        const double a = 7 * unit, b = size - a;
++        cairo_set_line_width(cr, 2.2 * unit);
++        cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND);
++        cairo_move_to(cr, a, a), cairo_line_to(cr, b, b);
++        cairo_move_to(cr, b, a), cairo_line_to(cr, a, b);
++        cairo_stroke(cr);
++    } else { // a little window
++        const double a = std::round(6 * unit), w = size - 2 * a, top = std::max(2.0, std::round(3 * unit));
++        cairo_rectangle(cr, a, a, w, top);
++        cairo_rectangle(cr, a, a, line, w);
++        cairo_rectangle(cr, a + w - line, a, line, w);
++        cairo_rectangle(cr, a, a + w - line, w, line);
++        cairo_fill(cr);
++    }
++    pic.tex = to.texture();
++}
+diff --git a/hyprbars/xp.hpp b/hyprbars/xp.hpp
+new file mode 100644
+index 0000000..a5f150e
+--- /dev/null
++++ b/hyprbars/xp.hpp
+@@ -0,0 +1,27 @@
++#pragma once
++// Kawaii XP look, not part of the official plugin: glossy bar, pixel heart, square buttons.
++
++#include <hyprland/src/render/Texture.hpp>
++#include <hyprland/src/helpers/Color.hpp>
++#include <string>
++
++namespace XP {
++    // Remembers a picture until anything it was drawn from changes.
++    struct SPicture {
++        SP<Render::ITexture> tex;
++        std::string          key;
++    };
++
++    struct SShape {
++        int  w = 0, h = 0;  // of the picture
++        int  bar   = 0;     // rows with the gloss, the last color below them fills the corners of the window
++        int  round = 0;     // at the top
++        CBox window;        // left out, inside the picture
++        int  windowRound = 0;
++    };
++    // Already cut out: the stencil of the official bar leaves holes on rotated monitors.
++    void gloss(SPicture& pic, const CHyprColor& color, const SShape& shape);
++    void heart(SPicture& pic, const CHyprColor& ink, int dot);
++    // icon: "close" or "maximize"
++    void button(SPicture& pic, const std::string& icon, const CHyprColor& color, const CHyprColor& ink, int size, bool hover);
++}

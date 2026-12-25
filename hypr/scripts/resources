@@ -1,0 +1,154 @@
+#!/usr/bin/env python3
+"""Load and disks of the computer as JSON.
+
+resources         one line every 2 seconds for the resources panel, which starts and stops it
+resources check   one line { temp, disks } for quickshell/Warnings.qml. Used and total as df counts them.
+
+cores: load per thread, temp: CPU in °C, down and up: bytes per second,
+disks: name, used and total in bytes, apps: programs with their share of the CPU and own memory.
+"""
+import json
+import os
+import sys
+import time
+from pathlib import Path
+
+PAGE, TICKS = os.sysconf("SC_PAGE_SIZE"), os.sysconf("SC_CLK_TCK")
+SENSORS = ("k10temp", "zenpower", "coretemp")
+
+
+def core_times(stat):
+    """[(busy, total)] per thread out of /proc/stat"""
+    out = []
+    for line in stat.splitlines():
+        if line.startswith("cpu") and line[3].isdigit():
+            v = [int(n) for n in line.split()[1:9]]
+            out.append((sum(v) - v[3] - v[4], sum(v)))
+    return out
+
+
+def core_loads(before, now):
+    return [round((b - a) / (t - s), 3) if t > s else 0 for (a, s), (b, t) in zip(before, now)]
+
+
+def default_device(route):
+    """The device with the default route of the lowest metric, out of /proc/net/route"""
+    rows = [line.split() for line in route.splitlines()[1:]]
+    best = min((r for r in rows if len(r) > 7 and r[1] == r[7] == "00000000"), key=lambda r: int(r[6]), default=None)
+    return best[0] if best else None
+
+
+def net_bytes(dev, device):
+    for line in dev.splitlines():
+        name, _, rest = line.partition(":")
+        if rest and name.strip() == device:
+            v = rest.split()
+            return int(v[0]), int(v[8])
+    return None
+
+
+def mounts(text):
+    """One (name, path) per disk, without the boot partition. Btrfs lists a disk once per subvolume."""
+    seen, out = set(), []
+    for line in text.splitlines():
+        device, path = line.split()[:2]
+        path = path.encode().decode("unicode_escape")
+        if not device.startswith("/dev/") or device.startswith("/dev/loop") or device in seen or path.startswith(("/boot", "/efi")):
+            continue
+        seen.add(device)
+        out.append(("System" if path == "/" else os.path.basename(path), path))
+    return out
+
+
+def process(stat, statm):
+    """(name, ticks, own memory in bytes)"""
+    name, _, rest = stat.partition("(")[2].rpartition(")")
+    v, m = rest.split(), statm.split()
+    return name, int(v[11]) + int(v[12]), max(0, int(m[1]) - int(m[2])) * PAGE
+
+
+def top(before, now, seconds, threads, count=6):
+    """The programs with the most CPU and those with the most memory, processes of one name together"""
+    apps = {}
+    for pid, (name, ticks, mem) in now.items():
+        old = before.get(pid)
+        used = ticks - old[1] if old and old[0] == name else 0
+        app = apps.setdefault(name, {"name": name, "cpu": 0, "mem": 0})
+        app["cpu"] += max(0, used) / TICKS / seconds / threads
+        app["mem"] += mem
+    for app in apps.values():
+        app["cpu"] = round(app["cpu"], 4)
+    return {key: sorted(apps.values(), key=lambda a: -a[key])[:count] for key in ("cpu", "mem")}
+
+
+def read_processes():
+    out = {}
+    for pid in filter(str.isdigit, os.listdir("/proc")):
+        try:
+            out[pid] = process(Path(f"/proc/{pid}/stat").read_text(errors="replace"), Path(f"/proc/{pid}/statm").read_text())
+        except (OSError, IndexError, ValueError):
+            pass  # it has ended
+    return out
+
+
+def temperature():
+    for folder in Path("/sys/class/hwmon").glob("hwmon*"):
+        try:
+            if (folder / "name").read_text().strip() in SENSORS:
+                return round(int((folder / "temp1_input").read_text()) / 1000)
+        except (OSError, ValueError):
+            pass
+    return None
+
+
+def disks(usable=False):
+    """usable: without the space only root may fill, and without disks nothing can be written to"""
+    out = []
+    for name, path in mounts(Path("/proc/self/mounts").read_text()):
+        try:
+            s = os.statvfs(path)
+        except OSError:
+            continue
+        if not s.f_blocks or usable and s.f_flag & os.ST_RDONLY:
+            continue
+        used = s.f_blocks - s.f_bfree
+        out.append({"name": name, "used": used * s.f_frsize, "total": (used + s.f_bavail if usable else s.f_blocks) * s.f_frsize})
+    return out
+
+
+def snapshot():
+    device = default_device(Path("/proc/net/route").read_text())
+    return {"at": time.monotonic(), "cores": core_times(Path("/proc/stat").read_text()), "device": device,
+            "net": net_bytes(Path("/proc/net/dev").read_text(), device), "apps": read_processes()}
+
+
+def report(a, b):
+    seconds = b["at"] - a["at"]
+    same = a["net"] and b["net"] and a["device"] == b["device"]
+    down, up = [max(0, round((y - x) / seconds)) for x, y in zip(a["net"], b["net"])] if same else (0, 0)
+    return {"cores": core_loads(a["cores"], b["cores"]), "temp": temperature(), "down": down, "up": up,
+            "disks": disks(), "apps": top(a["apps"], b["apps"], seconds, len(b["cores"]) or 1)}
+
+
+def main():
+    last, wait = snapshot(), 0.5
+    while True:
+        time.sleep(wait)
+        now = snapshot()
+        print(json.dumps(report(last, now)), flush=True)
+        last, wait = now, 2
+
+
+if __name__ == "__main__":
+    try:
+        match sys.argv[1:]:
+            case []:
+                main()
+            case ["check"]:
+                print(json.dumps({"temp": temperature(), "disks": disks(usable=True)}))
+            case _:
+                sys.exit(__doc__)
+    except KeyboardInterrupt:
+        pass
+    except BrokenPipeError:
+        os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())  # the panel has closed

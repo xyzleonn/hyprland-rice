@@ -1,0 +1,18 @@
+#!/bin/sh
+# Restarts bar, panels and wallpaper. Windows stay open.
+# One at a time: two restarts at once would start two shells.
+exec 9> "${XDG_RUNTIME_DIR:?}/rice-restart"
+flock -n 9 || exit 0
+# "qs kill" ends only one, so go on until none is left. The lock screen is another config and stays.
+tries=0
+while pids=$(qs list -j 2>/dev/null | jq -r '.[].pid' 2>/dev/null) && [ -n "$pids" ]; do
+    tries=$((tries + 1))
+    # one that hangs does not react to the first
+    # shellcheck disable=SC2086
+    if [ $tries -gt 30 ]; then kill -9 $pids; elif [ $((tries % 10)) = 1 ]; then kill $pids; fi 2>/dev/null
+    [ $tries -lt 40 ] || break
+    sleep 0.1
+done
+setsid -f qs >/dev/null 2>&1 9>&-
+# until the new one is on the list
+sleep 0.5

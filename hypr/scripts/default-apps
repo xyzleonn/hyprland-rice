@@ -1,0 +1,73 @@
+#!/usr/bin/env python3
+"""Makes the browser and the file manager from the settings the default for the whole system,
+so links and folders opened by other apps go there too. Writes ~/.config/mimeapps.list."""
+import json, os, shlex, subprocess, sys
+from pathlib import Path
+
+# setting -> the type an app has to know, and all types it gets
+KINDS = {
+    "browser": ("x-scheme-handler/http", ["x-scheme-handler/http", "x-scheme-handler/https", "x-scheme-handler/about",
+                                          "x-scheme-handler/unknown", "text/html", "application/xhtml+xml"]),
+    "files": ("inode/directory", ["inode/directory"]),
+}
+
+
+def split(command):
+    try:
+        return shlex.split(command)
+    except ValueError:
+        return command.split()
+
+
+def entries():
+    """id -> main group of the desktop file, the own folder wins"""
+    home = os.environ.get("XDG_DATA_HOME") or str(Path.home() / ".local/share")
+    system = os.environ.get("XDG_DATA_DIRS") or "/usr/local/share:/usr/share"
+    out = {}
+    for base in [home, *system.split(":")]:
+        folder = Path(base) / "applications"
+        for file in sorted(folder.rglob("*.desktop")):
+            group, keys = "", {}
+            for line in file.read_text(errors="replace").splitlines():
+                if line.startswith("["):
+                    group = line.strip()
+                elif group == "[Desktop Entry]" and "=" in line:
+                    k, v = line.split("=", 1)
+                    keys.setdefault(k.strip(), v.strip())
+            out.setdefault("-".join(file.relative_to(folder).parts), keys)
+    return out
+
+
+def find(command, mime, apps):
+    words = split(command)
+    if not words:
+        return None
+    # the settings put "foot" in front of apps for the terminal
+    inner = words[1:] if words[0] == "foot" and len(words) > 1 else words
+    name = os.path.basename(inner[0])
+    able = {}
+    for i, keys in apps.items():
+        if mime in keys.get("MimeType", "").split(";") and keys.get("Hidden") != "true":
+            able[i] = [w for w in split(keys.get("Exec", "")) if not (len(w) == 2 and w[0] == "%")]
+    tests = (lambda i, e: e == inner, lambda i, e: i == name + ".desktop", lambda i, e: e and os.path.basename(e[0]) == name)
+    return next((i for test in tests for i, e in able.items() if test(i, e)), None)
+
+
+def main():
+    settings = json.loads((Path.home() / ".config/rice/settings.json").read_text())
+    apps, bad = entries(), False
+    for kind, (mime, types) in KINDS.items():
+        command = settings.get(kind)
+        if not command:
+            continue
+        app = find(command, mime, apps)
+        if app:
+            subprocess.run(["xdg-mime", "default", app, *types], check=True)
+        else:
+            bad = True
+            print(f"No installed app for {kind}: {command}. The default stays as it is.", file=sys.stderr)
+    return bad
+
+
+if __name__ == "__main__":
+    sys.exit(main())

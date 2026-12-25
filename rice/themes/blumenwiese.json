@@ -1,0 +1,19 @@
+{
+    "name": "Blumenwiese",
+    "hint": "A sunny pixel adventure: apps in a hotbar, hearts for free memory, parchment and dialog boxes.",
+    "style": "pixel",
+    "wallpaper": "blumenwiese.png",
+    "wallpaperTall": "blumenwiese-tall.png",
+    "textScale": 1.25,
+    "maxRound": 0,
+    "colors": {
+        "surface": "#f6edcf", "raised": "#ebdfb8", "high": "#dfd0a2", "text": "#2b2735", "muted": "#5f5668", "outline": "#857a7c",
+        "primary": "#2f7a49", "ink": "#fffdf0", "secondary": "#3f5fc4", "tertiary": "#b5521c", "error": "#c9302a"
+    },
+    "terminal": {
+        "background": "#24283a", "foreground": "#f3f4dc", "selection-background": "#4a5478", "selection-foreground": "#ffffff",
+        "regular0": "#363b54", "regular1": "#f0726a", "regular2": "#b4dc74", "regular3": "#ffd75e", "regular4": "#8fb8ff", "regular5": "#c3a6f5", "regular6": "#86d5d8", "regular7": "#d5d6c2",
+        "bright0": "#7a80a0", "bright1": "#ff9a90", "bright2": "#cdf094", "bright3": "#ffe58a", "bright4": "#b5d0ff", "bright5": "#dcc8ff", "bright6": "#aeeaec", "bright7": "#fffdf0"
+    },
+    "settings": { "rounding": 0, "gaps": 6, "border": 4, "opacity": 100, "blur": false, "dark": false, "font": "Jersey 20", "barBottom": false, "workspaceStyle": "squares" }
+}

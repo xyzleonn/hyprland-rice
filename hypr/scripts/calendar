@@ -1,0 +1,499 @@
+#!/usr/bin/env python3
+"""Events for the calendar of the shell (quickshell/Events.qml).
+
+calendar list FROM TO     events from day FROM up to, not with, day TO as JSON, series as single dates
+calendar save             one own event as JSON on stdin, with "uid" it changes that event
+calendar delete UID       an own event, a series as a whole
+calendar links            names of the online calendars
+calendar link-add         {"name", "url"} on stdin, so the secret link is in no process list
+calendar link-remove ID
+calendar refresh          reads all online calendars again
+
+Own events are in ~/Documents/Calendar/calendar.ics. Online calendars are only read, never changed.
+Public holidays are worked out here and stand in no file. They are off until the settings name a country.
+"""
+import json, os, re, sys, tempfile, urllib.request, uuid
+from datetime import date, datetime, time, timedelta, timezone
+from io import StringIO
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+from dateutil import tz
+from dateutil.easter import easter
+from dateutil.rrule import rrulestr
+
+OWN = Path.home() / "Documents/Calendar/calendar.ics"
+LINKS = Path.home() / ".local/state/rice/calendars.json"  # [{ id, name, url, problem }]
+CACHE = Path.home() / ".cache/rice/calendars"
+REPEATS = ("DAILY", "WEEKLY", "MONTHLY", "YEARLY")
+LIMIT = 20_000_000
+LOCAL = tz.tzlocal()
+
+
+class Problem(Exception):
+    pass
+
+
+def replace(path, text):
+    """Swaps the file in one step, readable only for the user."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path = path.resolve()
+    fd, name = tempfile.mkstemp(dir=path.parent, prefix=".calendar-")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="") as f:
+            f.write(text)
+        os.replace(name, path)
+    finally:
+        Path(name).unlink(missing_ok=True)
+
+
+# ---- iCalendar ----
+def unfold(text):
+    return re.sub(r"\r?\n[ \t]", "", text).replace("\r\n", "\n").split("\n")
+
+
+def fold(line):
+    """At most 75 bytes per line, without cutting a letter in two."""
+    out, now = [], ""
+    for c in line:
+        if len((now + c).encode()) > 74:
+            out.append(now)
+            now = ""
+        now += c
+    return "\r\n ".join([*out, now])
+
+
+def escape(text):
+    return text.replace("\\", "\\\\").replace("\r", "").replace("\n", "\\n").replace(",", "\\,").replace(";", "\\;")
+
+
+def unescape(text):
+    return re.sub(r"\\(.)", lambda m: "\n" if m[1] in "nN" else m[1], text)
+
+
+def prop(line):
+    """NAME;KEY=VALUE:content, a quoted value may hold : and ;"""
+    m = re.match(r'([\w-]+)((?:;[\w-]+=(?:"[^"]*"|[^":;])*)*):(.*)', line, re.S)
+    if not m:
+        return None
+    params = {k.upper(): v.strip('"') for k, v in re.findall(r';([\w-]+)=("[^"]*"|[^;:]*)', m[2])}
+    return m[1].upper(), params, m[3]
+
+
+def blocks(lines):
+    """[(first, last)] line numbers of every VEVENT."""
+    out, start = [], None
+    for i, line in enumerate(lines):
+        if line.upper() == "BEGIN:VEVENT":
+            start = i
+        elif line.upper() == "END:VEVENT" and start is not None:
+            out.append((start, i))
+            start = None
+    return out
+
+
+def own_props(lines):
+    """[(index, prop)] of an event, without what belongs to an alarm in it."""
+    out, depth = [], 0
+    for i, line in enumerate(lines):
+        if line.upper().startswith("BEGIN:"):
+            depth += 1
+        elif line.upper().startswith("END:"):
+            depth -= 1
+        elif depth == 1 and (p := prop(line)):
+            out.append((i, p))
+    return out
+
+
+class Zones:
+    """Names of time zones, also the ones Outlook makes up and describes in the file."""
+    def __init__(self, text):
+        self.text, self.known, self.file = text, {}, None
+
+    def get(self, name):
+        if name not in self.known:
+            self.known[name] = self.find(name)
+        return self.known[name]
+
+    def find(self, name):
+        try:
+            return ZoneInfo(name)
+        except (ValueError, OSError, KeyError):
+            pass
+        try:
+            if self.file is None:
+                self.file = tz.tzical(StringIO("\n".join(unfold(self.text))))
+            return self.file.get(name) or LOCAL
+        except (ValueError, KeyError):
+            return LOCAL
+
+
+def moment(params, value, zones):
+    """(time on the clock there, its zone, whole day)"""
+    value = value.strip()
+    if params.get("VALUE") == "DATE" or re.fullmatch(r"\d{8}", value):
+        return datetime.strptime(value[:8], "%Y%m%d"), LOCAL, True
+    if value.endswith("Z"):
+        return datetime.strptime(value, "%Y%m%dT%H%M%SZ"), timezone.utc, False
+    return datetime.strptime(value, "%Y%m%dT%H%M%S"), zones.get(params["TZID"]) if "TZID" in params else LOCAL, False
+
+
+def to_zone(m, zone):
+    """The same moment on the clock of another zone. A whole day stays that day."""
+    clock, own, whole = m
+    return clock if whole or own is zone else clock.replace(tzinfo=own).astimezone(zone).replace(tzinfo=None)
+
+
+def duration(text):
+    m = re.fullmatch(r"([+-]?)P(?:(\d+)W)?(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?)?", text.strip())
+    if not m or m[1] == "-":
+        return timedelta(0)
+    w, d, h, mi, s = (int(x or 0) for x in m.groups()[1:])
+    return timedelta(weeks=w, days=d, hours=h, minutes=mi, seconds=s)
+
+
+def repeat_name(rule):
+    if not rule:
+        return ""
+    parts = [p for p in rule.upper().strip(";").split(";") if p != "INTERVAL=1"]
+    return parts[0][5:] if len(parts) == 1 and parts[0][5:] in REPEATS else "other"
+
+
+# the addresses of video calls, wherever the calendar has put them
+CALL = re.compile(r"https://(?:[\w-]+\.)*(?:meet\.google\.com/(?!tel/)|zoom\.us/(?:j|my|w)/|teams\.microsoft\.com/(?:l/meetup-join|meet)/|teams\.live\.com/meet/|webex\.com/"
+                  r"|whereby\.com/|meet\.jit\.si/|discord\.gg/)[^\s<>\"]+", re.I)
+
+
+def parse(text):
+    lines, zones, out = unfold(text), Zones(text), []
+    for a, b in blocks(lines):
+        e = {"rdate": [], "exdate": [], "uid": "", "title": "", "where": "", "link": "", "rule": "", "status": "", "recurrence": None}
+        end = length = None
+        try:
+            for _, (name, params, value) in own_props(lines[a:b + 1]):
+                if not e["link"] and name in ("LOCATION", "URL", "DESCRIPTION", "X-GOOGLE-CONFERENCE", "X-MICROSOFT-SKYPETEAMSMEETINGURL") and (m := CALL.search(unescape(value))):
+                    e["link"] = m[0].rstrip(".,;)")
+                if name == "UID": e["uid"] = value.strip()
+                elif name == "SUMMARY": e["title"] = unescape(value)
+                elif name == "LOCATION": e["where"] = unescape(value)
+                elif name == "STATUS": e["status"] = value.strip().upper()
+                elif name == "RRULE": e["rule"] = value.strip()
+                elif name == "DTSTART": e["start"] = moment(params, value, zones)
+                elif name == "DTEND": end = moment(params, value, zones)
+                elif name == "DURATION": length = duration(value)
+                elif name == "RECURRENCE-ID": e["recurrence"] = moment(params, value, zones)
+                elif name in ("EXDATE", "RDATE") and params.get("VALUE") != "PERIOD":
+                    e[name.lower()] += [moment(params, v, zones) for v in value.split(",") if v.strip()]
+            start, zone, whole = e["start"]
+            e["length"] = max(timedelta(0), to_zone(end, zone) - start) if end else length if length is not None else timedelta(days=1 if whole else 0)
+            if whole and e["length"] < timedelta(days=1):
+                e["length"] = timedelta(days=1)
+            out.append(e)
+        except (ValueError, KeyError, OverflowError):
+            continue  # one broken event does not hide the others
+    return out
+
+
+def dates(e, low, high):
+    """Start times on the clock of the event's zone."""
+    start, zone, whole = e["start"]
+    if not e["rule"]:
+        found = [start]
+    else:
+        rule = e["rule"]
+        # UNTIL is in UTC, the rule here runs on the local clock
+        if m := re.search(r"UNTIL=(\w+)", rule, re.I):
+            until = moment({}, m[1], None)
+            until = until[0] + timedelta(days=1, seconds=-1) if until[2] else to_zone(until, zone)
+            rule = rule.replace(m[0], "UNTIL=" + until.strftime("%Y%m%dT%H%M%S"))
+        try:
+            if re.search(r"FREQ=(SECOND|MINUTE)LY", rule, re.I):
+                raise ValueError
+            found = rrulestr(rule, dtstart=start).between(low, high, inc=True)[:2000]
+        except (ValueError, TypeError, KeyError, OverflowError):
+            found = [start]
+    found = {*found, *(to_zone(r, zone) for r in e["rdate"])}
+    for x in e["exdate"]:
+        x_there = to_zone(x, zone)
+        found = {d for d in found if d != x_there and not (x[2] and not whole and d.date() == x_there.date())}
+    return sorted(found)
+
+
+def local(clock, zone, whole):
+    return clock if whole or zone is LOCAL else clock.replace(tzinfo=zone).astimezone(LOCAL).replace(tzinfo=None)
+
+
+def occurrences(events, first, last):
+    """(event, start, end) in local time that touch the days from first up to last."""
+    changed = {}
+    for e in events:
+        if e["recurrence"]:
+            changed.setdefault(e["uid"], set()).add(local(*e["recurrence"]))
+    for e in events:
+        if e["status"] == "CANCELLED":
+            continue
+        clock, zone, whole = e["start"]
+        room = timedelta(days=2)
+        for d in dates(e, first - e["length"] - room, last + room):
+            start = local(d, zone, whole)
+            if not e["recurrence"] and e["uid"] and start in changed.get(e["uid"], ()):
+                continue
+            end = local(d + e["length"], zone, whole)
+            if start < last and (end > first or start >= first):
+                yield e, start, end
+
+
+# ---- online calendars ----
+def load_links():
+    try:
+        return [l for l in json.loads(LINKS.read_text()) if isinstance(l, dict) and {"id", "name", "url"} <= l.keys()]
+    except (OSError, ValueError, TypeError):
+        return []
+
+
+def fetch(url):
+    """No message here may hold the link, it works like a password."""
+    try:
+        request = urllib.request.Request(url, headers={"User-Agent": "rice-calendar"})
+        with urllib.request.urlopen(request, timeout=20) as r:
+            data = r.read(LIMIT + 1)
+    except Exception as e:
+        code = getattr(e, "code", None)
+        raise Problem(f"the server answers with error {code}" if code else "no answer") from None
+    if len(data) > LIMIT:
+        raise Problem("the calendar is too big")
+    text = data.decode("utf-8", "replace").lstrip("\ufeff")
+    if not text.lstrip().upper().startswith("BEGIN:VCALENDAR"):
+        raise Problem("this is not a calendar link")
+    return text
+
+
+def link_add(data):
+    name = str(data.get("name", "")).strip()[:40]
+    url = re.sub(r"^webcals?://", "https://", str(data.get("url", "")).strip(), flags=re.I)
+    if not name:
+        raise Problem("The calendar needs a name.")
+    if not re.match(r"https?://[^\s/]+", url, re.I):
+        raise Problem("The link has to start with https:// or webcal://.")
+    links = load_links()
+    if any(l["url"] == url for l in links):
+        raise Problem("This calendar is already there.")
+    try:
+        text = fetch(url)
+    except Problem as e:
+        raise Problem(f"Could not add it: {e}.") from None
+    new = {"id": uuid.uuid4().hex[:12], "name": name, "url": url, "problem": ""}
+    replace(CACHE / f"{new['id']}.ics", text)
+    replace(LINKS, json.dumps([*links, new], indent=1))
+
+
+def refresh():
+    results = {}
+    for link in load_links():
+        try:
+            replace(CACHE / f"{link['id']}.ics", fetch(link["url"]))
+            results[link["id"]] = ""
+        except Problem as e:
+            results[link["id"]] = str(e)
+    # read again, one may have been added or removed meanwhile
+    now = load_links()
+    new = [{**l, "problem": results.get(l["id"], l.get("problem", ""))} for l in now]
+    if new != now:
+        replace(LINKS, json.dumps(new, indent=1))
+    for old in CACHE.glob("*.ics"):
+        if old.stem not in {l["id"] for l in now}:
+            old.unlink(missing_ok=True)
+
+
+# ---- public holidays ----
+def german(year):
+    """[(day, name, states)], no states for all of Germany. Right from 1995 on, earlier years stay empty."""
+    if year < 1995:
+        return []
+    def after(days):
+        return easter(year) + timedelta(days=days)
+    out = [
+        (date(year, 1, 1), "Neujahr", ""),
+        (after(-2), "Karfreitag", ""),
+        (after(1), "Ostermontag", ""),
+        (date(year, 5, 1), "Tag der Arbeit", ""),
+        (after(39), "Christi Himmelfahrt", ""),
+        (after(50), "Pfingstmontag", ""),
+        (date(year, 10, 3), "Tag der Deutschen Einheit", ""),
+        (date(year, 12, 25), "1. Weihnachtstag", ""),
+        (date(year, 12, 26), "2. Weihnachtstag", ""),
+        (date(year, 1, 6), "Heilige Drei Könige", "Baden-Württemberg, Bayern, Sachsen-Anhalt"),
+        (after(0), "Ostersonntag", "Brandenburg"),
+        (after(49), "Pfingstsonntag", "Brandenburg"),
+        (after(60), "Fronleichnam", "Baden-Württemberg, Bayern, Hessen, Nordrhein-Westfalen, Rheinland-Pfalz, Saarland, parts of Sachsen and Thüringen"),
+        (date(year, 8, 8), "Augsburger Friedensfest", "only the city of Augsburg"),
+        (date(year, 8, 15), "Mariä Himmelfahrt", "Saarland, parts of Bayern"),
+        (date(year, 11, 1), "Allerheiligen", "Baden-Württemberg, Bayern, Nordrhein-Westfalen, Rheinland-Pfalz, Saarland"),
+        # the Wednesday before 23 November
+        (date(year, 11, 22) - timedelta(days=(date(year, 11, 22).weekday() - 2) % 7), "Buß- und Bettag", "Sachsen"),
+    ]
+    if year >= 2019:
+        out.append((date(year, 3, 8), "Internationaler Frauentag", "Berlin, Mecklenburg-Vorpommern" if year >= 2023 else "Berlin"))
+        out.append((date(year, 9, 20), "Weltkindertag", "Thüringen"))
+    out.append((date(year, 10, 31), "Reformationstag", "" if year == 2017 else
+                "Brandenburg, Bremen, Hamburg, Mecklenburg-Vorpommern, Niedersachsen, Sachsen, Sachsen-Anhalt, Schleswig-Holstein, Thüringen" if year >= 2018 else
+                "Brandenburg, Mecklenburg-Vorpommern, Sachsen, Sachsen-Anhalt, Thüringen"))
+    # only once each
+    if year in (2020, 2025):
+        out.append((date(year, 5, 8), "Tag der Befreiung", "Berlin"))
+    if year == 2028:
+        out.append((date(year, 6, 17), "75. Jahrestag des Volksaufstands", "Berlin"))
+    return out
+
+
+def country():
+    try:
+        return json.loads((Path.home() / ".config/rice/settings.json").read_text()).get("holidays")
+    except (OSError, ValueError, AttributeError):
+        return ""
+
+
+def holidays(first, last):
+    if country() != "de":
+        return
+    for year in range(first.year, last.year + 1):
+        for day, name, states in german(year):
+            start = datetime.combine(day, time())
+            if first <= start < last:
+                yield {"uid": "", "title": name, "where": "", "link": "", "start": start.isoformat(), "end": (start + timedelta(days=1)).isoformat(), "allDay": True,
+                       "repeat": "", "own": False, "calendar": "", "holiday": True, "note": f"Regional holiday: {states}" if states else "National holiday"}
+
+
+# ---- commands ----
+def read(path):
+    try:
+        return path.read_bytes().decode("utf-8", "replace")
+    except FileNotFoundError:
+        return ""
+
+
+def show(first, last):
+    first, last = (datetime.combine(date.fromisoformat(d), time()) for d in (first, last))
+    sources = [("", OWN)] + [(l["name"], CACHE / f"{l['id']}.ics") for l in load_links()]
+    out, problems = list(holidays(first, last)), [f"{l['name']}: {l['problem']}" for l in load_links() if l.get("problem")]
+    for name, path in sources:
+        try:
+            events = parse(read(path))
+        except OSError:
+            problems.append(f"{name or 'Own events'}: cannot read the file")
+            continue
+        for e, start, end in occurrences(events, first, last):
+            out.append({"uid": e["uid"], "title": e["title"] or "Without a title", "where": e["where"], "link": e["link"], "start": start.isoformat(timespec="seconds"),
+                        "end": end.isoformat(timespec="seconds"), "allDay": e["start"][2], "repeat": repeat_name(e["rule"]),
+                        # a single changed date of a series cannot be edited here
+                        "own": name == "" and e["uid"] != "" and not e["recurrence"], "calendar": name,
+                        "holiday": False, "note": ""})
+    out.sort(key=lambda e: (e["start"][:10], not e["holiday"], not e["allDay"], e["start"], e["title"]))
+    print(json.dumps({"events": out, "problems": problems}, ensure_ascii=False))
+
+
+def find(lines, uid):
+    """The events with this uid, the series itself first."""
+    found = []
+    for a, b in blocks(lines):
+        names = {p[0]: p[2].strip() for _, p in own_props(lines[a:b + 1])}
+        if uid and names.get("UID") == uid:
+            found.append((a, b, "RECURRENCE-ID" in names))
+    return sorted(found, key=lambda f: f[2])
+
+
+def write_own(lines):
+    while lines and not lines[-1]:
+        lines.pop()
+    replace(OWN, "".join(fold(l) + "\r\n" for l in lines))
+
+
+def save(data):
+    title, where, repeat, uid = (str(data.get(k) or "").strip() for k in ("title", "where", "repeat", "uid"))
+    whole = data.get("allDay") is True
+    try:
+        start, end = (datetime.fromisoformat(data[k]).replace(tzinfo=None) for k in ("start", "end"))
+        occurrence = datetime.fromisoformat(data["occurrence"]) if data.get("occurrence") else start
+    except (KeyError, TypeError, ValueError):
+        raise Problem("This is not a date.") from None
+    if not title:
+        raise Problem("The event needs a title.")
+    if end < start or (whole and end.date() <= start.date()):
+        raise Problem("The end is before the start.")
+    if repeat not in ("", *REPEATS) and not (repeat == "other" and uid):
+        raise Problem("This cannot be repeated like that.")
+
+    lines = unfold(read(OWN)) if OWN.exists() else ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//rice//calendar//EN", "END:VCALENDAR"]
+    if uid:
+        found = find(lines, uid)
+        if not found or found[0][2]:
+            raise Problem("This event is gone.")
+        a, b, _ = found[0]
+        block = lines[a:b + 1]
+        # the changed date can be a later one of the series: move its first date just as far
+        first = next(e for e in parse("\n".join(lines)) if e["uid"] == uid and not e["recurrence"])["start"]
+        length = end - start
+        start = local(*first) + (start - occurrence)
+        end = start + length
+    else:
+        a = b = None
+        block = ["BEGIN:VEVENT", f"UID:{uuid.uuid4()}", "END:VEVENT"]
+
+    def when(name, d):
+        return f"{name};VALUE=DATE:{d:%Y%m%d}" if whole else f"{name}:{d:%Y%m%dT%H%M%S}"
+    new = [f"DTSTAMP:{datetime.now(timezone.utc):%Y%m%dT%H%M%SZ}", when("DTSTART", start), when("DTEND", end), "SUMMARY:" + escape(title)]
+    drop = {"DTSTAMP", "DTSTART", "DTEND", "DURATION", "SUMMARY", "LOCATION"}
+    if where:
+        new.append("LOCATION:" + escape(where))
+    if repeat != "other":
+        drop.add("RRULE")
+        if repeat:
+            new.append("RRULE:FREQ=" + repeat)
+    gone = {i for i, p in own_props(block) if p[0] in drop}
+    block = [block[0], *new, *(l for i, l in enumerate(block) if i and i not in gone)]
+    if a is None:
+        at = max((i for i, l in enumerate(lines) if l.upper() == "END:VCALENDAR"), default=None)
+        if at is None:
+            raise Problem("calendar.ics is damaged, nothing was changed.")
+        lines[at:at] = block
+    else:
+        lines[a:b + 1] = block
+    write_own(lines)
+
+
+def delete(uid):
+    lines = unfold(read(OWN))
+    found = find(lines, uid)
+    if not found:
+        raise Problem("This event is gone.")
+    for a, b, _ in sorted(found, reverse=True):
+        del lines[a:b + 1]
+    write_own(lines)
+
+
+def stdin():
+    try:
+        data = json.load(sys.stdin)
+    except ValueError:
+        data = None
+    if not isinstance(data, dict):
+        raise Problem("Nothing to save.")
+    return data
+
+
+try:
+    match sys.argv[1:]:
+        case ["list", a, b]: show(a, b)
+        case ["save"]: save(stdin())
+        case ["delete", uid]: delete(uid)
+        case ["links"]: print(json.dumps([{"id": l["id"], "name": l["name"], "problem": l.get("problem", "")} for l in load_links()], ensure_ascii=False))
+        case ["link-add"]: link_add(stdin())
+        case ["link-remove", id]:
+            replace(LINKS, json.dumps([l for l in load_links() if l["id"] != id], indent=1))
+            if re.fullmatch(r"\w+", id): (CACHE / f"{id}.ics").unlink(missing_ok=True)
+        case ["refresh"]: refresh()
+        case _: sys.exit(__doc__)
+except Problem as e:
+    sys.exit(str(e))
+except OSError as e:
+    sys.exit(f"Could not save: {e.strerror}")

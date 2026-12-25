@@ -1,0 +1,37 @@
+#!/usr/bin/env bash
+# look         settings.json with the values of the chosen theme on top
+# look themes  all themes: [{ id, name, hint, wallpaper, scene }], scene: has its own colors
+# look colors  the fixed colors of the chosen theme: { colors, terminal, textScale }
+# The same rules are in quickshell/Theme.qml and hypr/settings.lua.
+set -euo pipefail
+dir=$HOME/.config/rice/themes
+json=$HOME/.config/rice/settings.json
+
+if [[ ${1:-} == themes ]]; then
+    for f in "$dir"/*.json; do
+        [[ -f $f ]] || continue
+        # the picture may only be a name inside rice/wallpapers
+        picture=$(jq -r '.wallpaper? // "" | strings' "$f" 2>/dev/null || true)
+        [[ $picture =~ ^[A-Za-z0-9_-]+\.[a-z]+$ && -f ${dir%/themes}/wallpapers/$picture ]] && picture=${dir%/themes}/wallpapers/$picture || picture=
+        jq -c --arg id "$(basename -- "$f" .json)" --arg picture "$picture" 'select(type == "object") | {id: $id, name: (.name // $id), hint: (.hint // ""), wallpaper: $picture, scene: (.colors | type == "object")}' "$f" 2>/dev/null || true
+    done | jq -cs 'sort_by(.name)'
+    exit
+fi
+
+id=$(jq -r '.theme // "" | strings' "$json")
+theme='{}'
+if [[ $id =~ ^[A-Za-z0-9_-]+$ && -f $dir/$id.json ]]; then
+    theme=$(jq -c 'if type == "object" then . else {} end' "$dir/$id.json" 2>/dev/null) || theme=
+    theme=${theme:-'{}'} # an empty file gives nothing
+fi
+if [[ ${1:-} == colors ]]; then
+    # only real colors get into the files of other apps
+    jq -c 'def hex: (objects // {}) | with_entries(select((.key | test("^[a-z]+(-[a-z]+)?[0-7]?$")) and (.value | strings | test("^#[0-9a-fA-F]{6}$"))));
+        {colors: (.colors | hex), terminal: (.terminal | hex), textScale: (.textScale | numbers // 1)}' <<< "$theme"
+    exit
+fi
+jq --argjson theme "$theme" '
+    {rounding: "number", gaps: "number", border: "number", opacity: "number", blur: "boolean",
+     font: "string", accent: "string", colorStyle: "string",
+     barBottom: "boolean", dark: "boolean", workspaceStyle: "string"} as $kinds
+    | . + (($theme.settings | objects) // {} | with_entries(select($kinds[.key] == (.value | type))))' "$json"

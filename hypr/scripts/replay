@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+# replay run OUTPUT SECONDS   keeps the last seconds of a monitor in memory until SIGINT, SIGUSR1 saves them (quickshell/Replay.qml)
+# replay FILE KIND            called by gpu-screen-recorder when a clip is there: tells about it, with buttons
+# RICE_AUDIO=1 takes the sound of the computer along, RICE_VOICE=1 the microphone. Ends with 127 if the program is missing.
+set -uo pipefail
+dir=$HOME/Videos/Clips
+if [[ ${1:-} == /* ]]; then
+    file=$1
+    [[ -f $file ]] || exit 1
+    sound=/usr/share/sounds/freedesktop/stereo/camera-shutter.oga
+    [[ ! -f $sound ]] || pw-play "$sound" >/dev/null 2>&1 &
+    # the hint lets it show up during a game, it was asked for
+    pick=$(timeout 5m notify-send -a Clip -i media-record -h boolean:rice-asked:true -A copy="Copy" -A open="Watch" -- "Clip saved" "${file##*/}")
+    case $pick in
+        copy) python3 -c 'import pathlib, sys; print(pathlib.Path(sys.argv[1]).as_uri(), end="\r\n")' "$file" | wl-copy --type text/uri-list >/dev/null 2>&1 ;;
+        open) xdg-open "$file" ;;
+    esac
+    exit 0
+fi
+[[ ${1:-} == run && -n ${2:-} && ${3:-} =~ ^[0-9]+$ ]] || { echo "replay run OUTPUT SECONDS | replay FILE KIND" >&2; exit 2; }
+command -v gpu-screen-recorder >/dev/null || exit 127
+sound=()
+case ${RICE_AUDIO:-}${RICE_VOICE:-} in
+    11) sound=(-ac aac -a "default_output|default_input") ;;
+    1|10) sound=(-ac aac -a default_output) ;;
+    01) sound=(-ac aac -a default_input) ;;
+esac
+mkdir -p "$dir"
+# a fixed rate, so the memory it takes is known: 5 MB for each second
+exec gpu-screen-recorder -w "$2" -f 60 -c mp4 -r "$3" -replay-storage ram -bm cbr -q 40000 "${sound[@]}" -sc "$(readlink -f "$0")" -o "$dir"

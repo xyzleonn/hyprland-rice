@@ -1,0 +1,259 @@
+#!/usr/bin/env python3
+"""Draws the pets of the bar into quickshell/pets/*.png. Run it after a change in here, then restart-shell:
+the bar does not notice new pictures by itself.
+
+Made to go with the cat of RunCat Neo (quickshell/runcat), which only sleeps here: a field of 56 x 36, black with soft
+edges, thick bodies, big heads, the eyes left open. Shapes melt into each other where they touch.
+Every picture has SCALE times as many pixels as the field. The running cat only exists in 56 x 36, so it is
+redrawn from there with smooth edges.
+To add a pet: one function in RUN, one in REST and an entry in Pets.qml.
+"""
+import struct
+import zlib
+from math import cos, exp, hypot, pi, sin
+from multiprocessing import cpu_count, get_context
+from pathlib import Path
+
+OUT = Path(__file__).resolve().parents[2] / "quickshell/pets"
+CAT = OUT.parent / "runcat"
+W, H, GROUND, STEPS = 56, 36, 35, 6
+SCALE = 4
+
+
+class Sheet:
+    """Keeps the distance of every pixel to the edge of the picture, below 0 is inside."""
+
+    def __init__(self):
+        self.d = [[99.0] * (W * SCALE) for _ in range(H * SCALE)]
+
+    def add(self, shape, melt=2.0):
+        for y, row in enumerate(self.d):
+            for x, a in enumerate(row):
+                b = shape((x + 0.5) / SCALE, (y + 0.5) / SCALE)
+                h = max(0, melt - abs(a - b)) / melt if melt else 0
+                row[x] = min(a, b) - h * h * melt / 4
+
+    def cut(self, shape):
+        for y, row in enumerate(self.d):
+            for x, a in enumerate(row):
+                row[x] = max(a, -shape((x + 0.5) / SCALE, (y + 0.5) / SCALE))
+
+    def alpha(self):
+        return [[round(255 * max(0, min(1, 0.5 - d * SCALE))) for d in row] for row in self.d]
+
+
+def ell(cx, cy, rx, ry, angle=0):
+    c, s = cos(angle), sin(angle)
+
+    def d(x, y):
+        u, v = (x - cx) * c + (y - cy) * s, (y - cy) * c - (x - cx) * s
+        k, g = hypot(u / rx, v / ry), hypot(u / rx ** 2, v / ry ** 2)
+        return k * (k - 1) / g if g else -min(rx, ry)
+    return d
+
+
+def cap(x1, y1, r1, x2, y2, r2):
+    """A line that gets thicker or thinner"""
+    dx, dy = x2 - x1, y2 - y1
+    length = dx * dx + dy * dy or 1
+
+    def d(x, y):
+        t = max(0, min(1, ((x - x1) * dx + (y - y1) * dy) / length))
+        return hypot(x - x1 - t * dx, y - y1 - t * dy) - r1 - (r2 - r1) * t
+    return d
+
+
+def curve(a, b, c, e, r1, r2, n=10):
+    """A line from a to e, pulled to b and c"""
+    at = lambda t, k: (1 - t) ** 3 * a[k] + 3 * (1 - t) ** 2 * t * b[k] + 3 * (1 - t) * t * t * c[k] + t ** 3 * e[k]
+    dots = [(at(i / n, 0), at(i / n, 1), r1 + (r2 - r1) * i / n) for i in range(n + 1)]
+    parts = [cap(*p, *q) for p, q in zip(dots, dots[1:])]
+    return lambda x, y: min(p(x, y) for p in parts)
+
+
+def eyes(p, x, y, gap, asleep=False):
+    for ex in (x, x + gap):
+        if asleep:
+            p.cut(curve((ex - 1.7, y - 0.2), (ex - 0.9, y + 1.3), (ex + 0.9, y + 1.3), (ex + 1.7, y - 0.2), 0.6, 0.6))
+        else:
+            p.cut(ell(ex, y, 1.35, 1.5))
+
+
+def leg(p, hip, foot, thick, thin):
+    """A stub with a small paw to the front"""
+    p.add(cap(*hip, thick, *foot, thin), 1.5)
+    p.add(cap(*foot, thin, foot[0] + 1.6, foot[1] + 0.2, thin - 0.2), 0.5)
+
+
+def rabbit_head(p, x, y, back, asleep=False):
+    """back: how far the ears fall back, 0 to 1"""
+    for dx, lean in ((-2.6, 0), (1.8, 2.2)):
+        a, b = (x + dx, y - 4), (x + dx - 3.4 + lean - 5 * back, max(2.4, y - 13.6 + 3.6 * back))
+        p.add(cap(*a, 1.9, *b, 2.1), 1)
+        p.cut(cap(a[0] + (b[0] - a[0]) * 0.45, a[1] + (b[1] - a[1]) * 0.45, 0.5, a[0] + (b[0] - a[0]) * 0.92, a[1] + (b[1] - a[1]) * 0.92, 0.75))
+    p.add(ell(x, y, 6.9, 6.1, 0.1), 1.2)
+    p.add(ell(x + 3.4, y + 1.5, 4.4, 3.9), 1.5)
+    eyes(p, x - 0.2, y - 0.6, 4.8, asleep)
+
+
+def rabbit(p, t):
+    """Hops: all paws leave the ground together"""
+    a = 2 * pi * t
+    air, wide, tilt = max(0, sin(a)), sin(a - 0.5), -0.2 * cos(a)
+    y, foot = 23.6 - 4 * air, GROUND - 2 - 4.6 * air
+    p.add(ell(22, y, 11.6, 7.8, tilt), 1)
+    p.add(ell(17.4, y + 0.6 - tilt * 4, 7.6, 7.6))
+    p.add(ell(8.6, y - 2.6 - tilt * 10, 3, 3), 0.8)
+    p.add(cap(29, y + tilt * 7, 5.6, 34, y - 3.4 + tilt * 12, 5))
+    hind, front = 15 - 5 * wide, 32.5 + 4 * wide
+    p.add(cap(16.5, y + 3.5, 4.2, hind + 1, foot - 0.6, 2.4), 1.5)
+    p.add(cap(hind, foot, 1.9, hind + 5, foot + (-1.2 * wide if air else 0.1), 1.8), 1)
+    for back in (3.4, 0):
+        leg(p, (30.5 - back / 2, y + 3), (front - back, foot + 0.2), 2.8, 1.75)
+    rabbit_head(p, 38, y - 6 + tilt * 12, air)
+
+
+def rabbit_rest(p, breath):
+    p.add(ell(22.5, 24.6 - breath / 2, 13.4, 10.4 + breath / 2), 1)
+    p.add(ell(7.6, 27, 3.2, 3.2), 0.8)
+    p.add(cap(31, 32.8, 2.2, 39.5, 33, 2))
+    rabbit_head(p, 37.5, 24.6, 0.45, True)
+
+
+def dino_head(p, x, y, asleep=False):
+    p.add(ell(x, y, 7.2, 6.4), 2)
+    p.add(ell(x + 6.2, y + 1.6, 6, 4.7), 2.5)
+    p.cut(curve((x + 5.4, y + 3.4), (x + 8, y + 4), (x + 10, y + 3.4), (x + 13, y + 2.2), 0.35, 0.5))
+    eyes(p, x + 1.4, y - 1, 5.4, asleep)
+
+
+def spikes(p, places):
+    for x, y, dx, dy in places:
+        p.add(cap(x, y, 2.2, x + dx, y + dy, 0.7), 0.8)
+
+
+def dino(p, t):
+    a = 2 * pi * t
+    w = sin(a)
+    y = 20.6 - 1.5 * abs(w)
+    p.add(curve((21, y + 3), (13, y + 9), (7, y + 6 + w), (2.4, y - 0.5 - 1.5 * w), 5.6, 1.5))
+    p.add(ell(24.5, y + 1, 8.2, 8.6, 0.35))
+    p.add(cap(27, y - 3, 6.2, 33, y - 9, 5.4))
+    spikes(p, [(28.4, y - 13, -2.4, -2.4), (23.6, y - 7.6, -2.8, -2), (18.6, y - 2.2, -2.8, -2), (13.6, y + 3, -2, -2.6)])
+    for side in (0.5, 0):
+        b = a + 2 * pi * side
+        leg(p, (23.5, y + 5), (23.5 + 6 * cos(b), GROUND - 2.2 - 4 * max(0, -sin(b))), 4.2, 2.2)
+    p.add(cap(31, y + 0.5, 1.9, 35.4, y + 2.6 + w * 0.8, 1.5), 1)
+    dino_head(p, 35.5, y - 11.4)
+
+
+def dino_rest(p, breath):
+    p.add(curve((14, 29), (8, 34), (3, 33), (2.2, 25.5), 4.6, 1.5))
+    p.add(ell(21.5, 24.4 - breath / 2, 12, 10.6 + breath / 2))
+    spikes(p, [(26.8, 16 - breath, 0.8, -3.6), (20.4, 15 - breath, -0.6, -3.7), (14, 17.8 - breath, -2, -3)])
+    p.add(cap(29, 32.8, 2.2, 38, 33, 2))
+    dino_head(p, 36.5, 24.6, True)
+
+
+def cat_rest(p, breath):
+    p.add(curve((11, 31), (2, 34), (0.5, 25), (5.6, 21.6), 2, 1.6))
+    p.add(ell(22.5, 24.4 - breath / 2, 13.6, 10.6 + breath / 2))
+    p.add(cap(31, 32.8, 2.2, 40.5, 33, 2))
+    x, y = 37.5, 24
+    for ex, tip in ((-4.4, -5.4), (3.6, 5)):
+        p.add(cap(x + ex, y - 4, 2.7, x + tip, y - 9.6, 0.9), 0.8)
+        p.cut(cap(x + ex, y - 5.8, 0.75, x + tip * 0.97, y - 8, 0.4))
+    p.add(ell(x, y, 7.7, 6.7), 0.6)
+    eyes(p, x - 1.6, y + 0.2, 5.4, True)
+
+
+RUN = {"rabbit": rabbit, "dino": dino}
+REST = {"cat": cat_rest, "rabbit": rabbit_rest, "dino": dino_rest}
+
+
+def letter_z(p, x, y, size):
+    for x1, y1, x2, y2 in ((0, 0, 1, 0), (1, 0, 0, 1), (0, 1, 1, 1)):
+        p.add(cap(x + x1 * size, y + y1 * size, 0.6, x + x2 * size, y + y2 * size, 0.6), 0)
+
+
+def read_alpha(path):
+    """The alpha of every pixel of an RGBA picture, 0 to 1"""
+    data, at, packed = path.read_bytes(), 8, b""
+    while at < len(data):
+        size, kind = struct.unpack(">I4s", data[at:at + 8])
+        if kind == b"IHDR":
+            w, h, *rest = struct.unpack(">IIBBBBB", data[at + 8:at + 21])
+            assert rest == [8, 6, 0, 0, 0], f"{path}: not a plain RGBA picture"
+        elif kind == b"IDAT":
+            packed += data[at + 8:at + 8 + size]
+        at += size + 12
+    raw, n, last, out = zlib.decompress(packed), w * 4, bytes(w * 4), []
+    for y in range(h):
+        how, line = raw[y * (n + 1)], bytearray(raw[y * (n + 1) + 1:(y + 1) * (n + 1)])
+        for i in range(n):
+            a, b, c = line[i - 4] if i > 3 else 0, last[i], last[i - 4] if i > 3 else 0
+            paeth = min((a, b, c), key=lambda v: abs(a + b - c - v))
+            line[i] = (line[i] + (0, a, b, (a + b) // 2, paeth)[how]) & 255
+        out.append([v / 255 for v in line[3::4]])
+        last = line
+    return out
+
+
+def enlarge(small, soft=0.65, rounds=6):
+    """Smooth edges in SCALE times the size. Each round compares the result, made small again, with the original
+    and corrects the difference, so ears and eyes do not melt away."""
+    def weights(n):
+        out = []
+        for i in range(n * SCALE):
+            at = (i + 0.5) / SCALE - 0.5
+            near = [(k, exp(-((k - at) / soft) ** 2 / 2)) for k in range(int(at) - 3, int(at) + 5)]
+            total = sum(v for _, v in near)
+            out.append([(k, v / total) for k, v in near if 0 <= k < n])
+        return out
+
+    def draw(field):
+        wide = [[sum(row[k] * v for k, v in near) for near in across] for row in field]
+        return [[max(0, min(1, 0.5 + SCALE * (sum(wide[k][x] * v for k, v in near) - 0.5))) for x in range(w * SCALE)] for near in down]
+
+    h, w = len(small), len(small[0])
+    across, down, field = weights(w), weights(h), [row[:] for row in small]
+    for _ in range(rounds):
+        big = draw(field)
+        for y in range(h):
+            for x in range(w):
+                mean = sum(sum(row[x * SCALE:(x + 1) * SCALE]) for row in big[y * SCALE:(y + 1) * SCALE]) / SCALE ** 2
+                field[y][x] += 0.6 * (small[y][x] - mean)
+    return [[round(255 * a) for a in row] for row in draw(field)]
+
+
+def picture(job):
+    kind, what, i = job
+    if what == "nap":
+        REST[kind](p := Sheet(), i)
+        letter_z(p, 47.5, 9.5 - 2 * i, 4)
+        letter_z(p, 52, 3.5 - 2 * i, 3)
+    elif kind == "cat":
+        return enlarge(read_alpha(CAT / f"cat-{i}.png"))
+    else:
+        RUN[kind](p := Sheet(), i / STEPS)
+    return p.alpha()
+
+
+def pictures():
+    """{ file name: alpha of every pixel }"""
+    jobs = [("cat", "run", i) for i in range(5)]
+    jobs += [(kind, "run", i) for kind in RUN for i in range(STEPS)] + [(kind, "nap", i) for kind in REST for i in range(2)]
+    with get_context("fork").Pool(min(8, cpu_count())) as pool:
+        return {f"{kind}-{what}-{i}.png": alpha for (kind, what, i), alpha in zip(jobs, pool.map(picture, jobs, 1))}
+
+
+def png(alpha):
+    chunk = lambda kind, data: struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+    lines = b"".join(b"\0" + b"".join(bytes((0, 0, 0, a)) for a in row) for row in alpha)
+    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", len(alpha[0]), len(alpha), 8, 6, 0, 0, 0)) + chunk(b"IDAT", zlib.compress(lines, 9)) + chunk(b"IEND", b"")
+
+
+if __name__ == "__main__":
+    OUT.mkdir(exist_ok=True)
+    for name, alpha in pictures().items():
+        (OUT / name).write_bytes(png(alpha))

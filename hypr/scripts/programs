@@ -1,0 +1,60 @@
+#!/usr/bin/env python3
+"""Running programs for the launcher (quickshell/panels/Launcher.qml).
+
+programs list         as JSON, all processes of one program together: [{ name, count, mem }], the largest first
+programs quit NAME    asks it to quit, as when the session ends
+programs kill NAME    ends it at once, unsaved work is lost
+"""
+import json, os, signal, sys
+from pathlib import Path
+
+PAGE = os.sysconf("SC_PAGE_SIZE")
+# without these the desktop is gone, so they are not on offer
+NEEDED = {"systemd", "(sd-pam)", "Hyprland", ".Hyprland-wrapped", "start-hyprland", "uwsm", "hyprlock", "hypridle", "hyprsunset", "hyprpolkitagent", "qs", "quickshell", ".quickshell-wrapped", "Xwayland",
+          "dbus-broker", "dbus-broker-launch", "dbus-daemon", "pipewire", "pipewire-pulse", "wireplumber", "greetd", "sshd", "login", "ssh-agent", "gpg-agent", "wl-copy", "wl-paste", "cliphist",
+          "systemd-inhibit", "tail", "bash", "sh", "dash", "zsh", "fish", "sudo"}
+QUIET = ("xdg-", "gvfs", "at-spi", "dconf", "sshd-", "gnome-keyring")
+
+
+def program(pid):
+    """Its name, None for processes of others and what is needed"""
+    folder = Path("/proc", pid)
+    if folder.stat().st_uid != os.getuid():
+        return None
+    comm = (folder / "comm").read_text().strip()
+    exe = os.path.basename(os.readlink(folder / "exe").removesuffix(" (deleted)"))
+    name = exe
+    if exe.startswith(("python", "node", "perl", "ruby", "java", "wine", "electron")):
+        # what it runs says more
+        script = next((a for a in (folder / "cmdline").read_text(errors="replace").split("\0")[1:] if a and not a.startswith("-")), "")
+        if script.endswith(".asar"):
+            script = os.path.dirname(script)
+        # helpers of an electron app have no script, they end with it
+        name = os.path.basename(script.rstrip("/")) if "/" in script else comm
+    return None if not name or {name, exe, comm} & NEEDED or name.startswith(QUIET) else name
+
+
+def running():
+    out = {}
+    for pid in filter(str.isdigit, os.listdir("/proc")):
+        try:
+            if int(pid) != os.getpid() and (name := program(pid)):
+                size = Path(f"/proc/{pid}/statm").read_text().split()
+                out.setdefault(name, []).append((int(pid), max(0, int(size[1]) - int(size[2])) * PAGE))
+        except (OSError, ValueError):
+            pass  # it has ended, or is not ours
+    return out
+
+
+match sys.argv[1:]:
+    case ["list"]:
+        rows = [{"name": n, "count": len(p), "mem": sum(m for _, m in p)} for n, p in running().items()]
+        print(json.dumps(sorted(rows, key=lambda r: -r["mem"])))
+    case ["quit" | "kill" as how, name]:
+        for pid, _ in running().get(name, []):
+            try:
+                os.kill(pid, signal.SIGTERM if how == "quit" else signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+    case _:
+        sys.exit(__doc__)

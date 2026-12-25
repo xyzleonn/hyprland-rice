@@ -1,0 +1,18 @@
+{
+    "name": "Laternenlicht",
+    "hint": "A quiet blue hall at night: big clock, lanterns as workspaces, thin ornaments, warm lamplight.",
+    "style": "lantern",
+    "wallpaper": "laternenlicht.jpg",
+    "wallpaperTall": "laternenlicht-tall.jpg",
+    "textScale": 1.25,
+    "shadow": 0.35,
+    "colors": {
+        "surface": "#050e1c", "raised": "#0c2036", "high": "#14304c", "text": "#eaf3f2", "muted": "#a9c8cf", "outline": "#6f98a6",
+        "primary": "#ffcf7a", "ink": "#1c1508", "secondary": "#cfe6ea", "tertiary": "#ffe3a0", "error": "#ff7d78"
+    },
+    "terminal": {
+        "regular1": "#e2646a", "regular2": "#8fc7a4", "regular3": "#ffcf7a", "regular4": "#6fb1d6", "regular5": "#b9a5dc", "regular6": "#7fd0e0",
+        "bright1": "#f08a8c", "bright2": "#b0dcbf", "bright3": "#ffe3a0", "bright4": "#9accea", "bright5": "#d2c4ee", "bright6": "#aae4ef"
+    },
+    "settings": { "rounding": 0, "gaps": 6, "border": 1, "opacity": 80, "blur": true, "dark": true, "font": "Cormorant", "barBottom": false, "workspaceStyle": "lanterns" }
+}

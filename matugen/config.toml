@@ -1,0 +1,56 @@
+# Generates the colors for all apps from the wallpaper.
+# Called by ~/.config/hypr/scripts/recolor
+[config]
+version_check = false
+
+[templates.shell]
+input_path = "./templates/colors.json"
+output_path = "~/.local/state/rice/colors.json"
+
+[templates.hyprland]
+input_path = "./templates/hyprland.lua"
+output_path = "~/.config/hypr/colors.lua"
+
+[templates.hyprlock]
+input_path = "./templates/hyprlock.conf"
+output_path = "~/.config/hypr/hyprlock-colors.conf"
+
+[templates.foot]
+input_path = "./templates/foot.ini"
+output_path = "~/.config/foot/colors.ini"
+
+[templates.gtk3]
+input_path = "./templates/gtk.css"
+output_path = "~/.config/gtk-3.0/colors.css"
+
+[templates.gtk4]
+input_path = "./templates/gtk.css"
+output_path = "~/.config/gtk-4.0/colors.css"
+
+[templates.luciole]
+input_path = "./templates/luciole.toml"
+output_path = "~/.config/luciole/colors.toml"
+
+[templates.hyprtoolkit]
+input_path = "./templates/hyprtoolkit.conf"
+output_path = "~/.config/hypr/hyprtoolkit.conf"
+
+[templates.vesktop]
+input_path = "./templates/discord.css"
+output_path = "~/.config/vesktop/settings/quickCss.css"
+
+[templates.rustcord]
+input_path = "./templates/rustcord.css"
+output_path = "~/.config/rustcord/themes/rice.css"
+
+[templates.firefox_chrome]
+input_path = "./templates/firefox-chrome.css"
+output_path = "~/.local/state/rice/firefox/userChrome.css"
+
+[templates.firefox_content]
+input_path = "./templates/firefox-content.css"
+output_path = "~/.local/state/rice/firefox/userContent.css"
+
+[templates.spotify]
+input_path = "./templates/spotify.ini"
+output_path = "~/.config/spicetify/Themes/Rice/color.ini"

@@ -1,0 +1,12 @@
+/* Font of the rice. The colors come from color.ini, which matugen writes. */
+:root {
+    --encore-body-font-stack: "JetBrainsMono Nerd Font", monospace !important;
+    --encore-title-font-stack: "JetBrainsMono Nerd Font", monospace !important;
+    --encore-variable-font-stack: "JetBrainsMono Nerd Font", monospace !important;
+    --font-family: "JetBrainsMono Nerd Font", monospace !important;
+}
+body, button, input { font-family: "JetBrainsMono Nerd Font", monospace !important; }
+
+/* Spotify puts a layer in the playlist's color behind the whole main view, for the bounce when
+   scrolling past the top. With fractional scaling it shows as a colored line above the player. */
+[data-testid="overscroll-background"] { display: none !important; }

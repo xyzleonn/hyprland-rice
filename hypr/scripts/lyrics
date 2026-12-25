@@ -1,0 +1,142 @@
+#!/usr/bin/env python3
+"""The words of a song from lrclib.net, for the player panel (quickshell/LyricsView.qml).
+
+lyrics TITLE ARTIST ALBUM SECONDS     ALBUM may be empty, SECONDS 0 if unknown
+
+Prints {"for": [the four arguments], "synced": [{"t": seconds, "text": ""}], "plain": "",
+"instrumental": false}, or with "error" if the service could not be asked. Title and artist
+go to lrclib.net. Answers, also "none", are kept in ~/.cache/rice/lyrics.
+"""
+import hashlib, json, os, re, sys, tempfile, time, urllib.error, urllib.parse, urllib.request
+from pathlib import Path
+
+API = os.environ.get("RICE_LYRICS_URL", "https://lrclib.net/api")
+CACHE = Path.home() / ".cache/rice/lyrics"
+KEEP = 500
+FORGET_NONE = 7 * 86400
+TIMEOUT = 8  # for both requests together
+LIMIT = 4_000_000
+STAMP = re.compile(r"\[(\d{1,3}):(\d{1,2}(?:[.:]\d{1,3})?)\]")
+
+
+def parse(lrc):
+    """LRC text as [{"t", "text"}]. A line may have several times, [offset:ms] moves all of them."""
+    shift = re.search(r"^\[offset:\s*([+-]?\d+)\s*\]", lrc, re.M)
+    shift = int(shift[1]) / 1000 if shift else 0
+    lines = []
+    for line in lrc.splitlines():
+        line, times = line.strip(), []
+        while m := STAMP.match(line):
+            times.append(int(m[1]) * 60 + float(m[2].replace(":", ".")))
+            line = line[m.end():].lstrip()
+        lines += [{"t": round(max(0, t - shift), 3), "text": line} for t in times]
+    return sorted(lines, key=lambda x: x["t"])
+
+
+def words(song):
+    """What the shell shows, from one record of the service."""
+    song = song or {}
+    return {"synced": parse(song.get("syncedLyrics") or ""), "plain": (song.get("plainLyrics") or "").strip(),
+            "instrumental": bool(song.get("instrumental"))}
+
+
+def best(found, seconds):
+    """The closest in length, within 3 s, one with times first."""
+    near = []
+    for song in found if isinstance(found, list) else []:
+        if not (song.get("syncedLyrics") or song.get("plainLyrics") or song.get("instrumental")):
+            continue
+        off = abs((song.get("duration") or 0) - seconds) if seconds else 0
+        if off <= 3:
+            near.append((not song.get("syncedLyrics"), off, len(near), song))
+    return min(near)[3] if near else None
+
+
+def valid_api(url):
+    p = urllib.parse.urlparse(url)
+    return p.scheme == "https" or (p.scheme == "http" and p.hostname in ("127.0.0.1", "localhost"))
+
+
+def ask(path, query, until):
+    """The answer as JSON, None if the service has nothing."""
+    if not valid_api(API):
+        raise ValueError(f"Unsupported lyrics URL scheme: {API}")
+    request = urllib.request.Request(f"{API}/{path}?{urllib.parse.urlencode(query)}", headers={"User-Agent": "rice-lyrics"})
+    try:
+        with urllib.request.urlopen(request, timeout=max(0.1, until - time.monotonic())) as answer:
+            return json.loads(answer.read(LIMIT))
+    except urllib.error.HTTPError as e:
+        # 400: it wants the album or the length that we do not have
+        if e.code in (400, 404):
+            return None
+        raise
+
+
+def fetch(title, artist, album, seconds):
+    until = time.monotonic() + TIMEOUT
+    query = {"track_name": title, "artist_name": artist}
+    if album and seconds:
+        song = ask("get", {**query, "album_name": album, "duration": seconds}, until)
+        if song:
+            return words(song)
+    return words(best(ask("search", query, until), seconds))
+
+
+def cached(path):
+    try:
+        entry = json.loads(path.read_text())
+        answer = entry["answer"]
+        if not (answer["synced"] or answer["plain"] or answer["instrumental"]) and time.time() - entry["at"] > FORGET_NONE:
+            return None
+        os.utime(path)  # the ones in use are dropped last
+        return answer
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
+def store(path, answer):
+    CACHE.mkdir(parents=True, exist_ok=True)
+    fd, name = tempfile.mkstemp(dir=CACHE, prefix=".new-")
+    with os.fdopen(fd, "w") as f:
+        json.dump({"at": time.time(), "answer": answer}, f)
+    os.replace(name, path)
+
+    def age(p):
+        try:
+            return p.stat().st_mtime
+        except OSError:
+            return 0
+    for old in sorted(CACHE.glob("*.json"), key=age)[:-KEEP]:
+        old.unlink(missing_ok=True)
+
+
+def lyrics(title, artist, album, seconds):
+    if not title.strip() or not artist.strip():
+        return words(None)
+    key = hashlib.sha256(json.dumps([title, artist, album, seconds]).encode()).hexdigest()[:32]
+    path = CACHE / f"{key}.json"
+    answer = cached(path)
+    if answer is None:
+        try:
+            answer = fetch(title, artist, album, seconds)
+        except (OSError, ValueError, AttributeError) as e:
+            return {**words(None), "error": str(e)}
+        try:
+            store(path, answer)
+        except OSError:
+            pass  # without a cache it still works
+    return answer
+
+
+def main(args):
+    if len(args) != 4:
+        sys.exit(__doc__)
+    try:
+        seconds = max(0, round(float(args[3])))
+    except (ValueError, OverflowError):
+        seconds = 0
+    print(json.dumps({"for": args, **lyrics(*args[:3], seconds)}))
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])

@@ -1,0 +1,118 @@
+#!/usr/bin/env bash
+# Sets up everything around the configs on a CachyOS install: packages,
+# login screen, first settings and colors. Run it after the checkout, see the README.
+# Safe to run again: settings, pictures and other people's status lines are kept.
+set -euo pipefail
+here=$(cd -- "$(dirname -- "$(readlink -f "$0")")" && pwd)
+conf=$HOME/.config
+drm=${RICE_DRM_DIR:-/sys/class/drm}
+etc=${RICE_ETC_DIR:-/etc}
+greeter=${RICE_GREETER_DIR:-/var/lib/rice-greeter}
+settings=$conf/rice/settings.json
+
+die() { echo "Error: $*" >&2; exit 1; }
+[[ $EUID -ne 0 ]] || die "Run this as your normal user, not with sudo."
+command -v pacman >/dev/null || die "pacman not found. This script is for CachyOS and Arch."
+
+mapfile -t pkgs < <(grep -Ev '^[[:space:]]*(#|$)' "$here/packages.txt")
+sudo pacman -Syu --needed "${pkgs[@]}"
+
+# ---- First settings ----
+# The biggest connected monitor becomes the main one.
+main_monitor() {
+    local d name mode
+    for d in "$drm"/card*-*; do
+        [[ -r $d/status && $(<"$d/status") == connected ]] || continue
+        name=${d##*/}; name=${name#card*-}
+        read -r mode < "$d/modes" || continue
+        [[ $mode =~ ^([0-9]+)x([0-9]+) ]] && echo "$((BASH_REMATCH[1] * BASH_REMATCH[2])) $name"
+    done | sort -rn | head -n1 | cut -d' ' -f2
+}
+# The keyboard as it was chosen in the installer.
+keyboard() { sed -nE "s/^[[:space:]]*Option[[:space:]]+\"$1\"[[:space:]]+\"([^\"]*)\".*/\\1/p" "$etc/X11/xorg.conf.d/00-keyboard.conf" 2>/dev/null | head -n1; }
+mkdir -p "$conf/rice" "$HOME/Pictures/Wallpapers"
+if [[ ! -s $settings ]] || ! jq -e . "$settings" >/dev/null 2>&1; then
+    [[ ! -e $settings ]] || mv -- "$settings" "$settings.broken"
+    wall=$(find -L "$HOME/Pictures/Wallpapers" /usr/share/wallpapers -type f \( -iname '*.jpg' -o -iname '*.jpeg' -o -iname '*.png' -o -iname '*.webp' \) 2>/dev/null | head -n1 || true)
+    [[ -n $wall ]] || wall=$here/wallpapers/dusk.jpg
+    jq -n --arg primary "$(main_monitor)" --arg wall "$wall" --arg layout "$(keyboard XkbLayout)" --arg variant "$(keyboard XkbVariant)" '
+        {primary: $primary, wallpapers: {($primary): $wall}} + (if $layout == "" then {} else {layout: $layout, variant: $variant} end)' > "$settings"
+    echo "Arrange your monitors in Settings, page Displays."
+fi
+for v in 3 4; do
+    mkdir -p "$conf/gtk-$v.0"
+    grep -qs 'colors.css' "$conf/gtk-$v.0/gtk.css" || echo '@import "colors.css";' >> "$conf/gtk-$v.0/gtk.css"
+done
+
+# Menu for screen sharing. The portal needs the full path, so this file is not in the repo.
+printf 'screencopy {\n    custom_picker_binary = %s\n}\n' "$conf/hypr/scripts/share-picker" > "$conf/hypr/xdph.conf"
+
+# Notes and calendar in the launcher
+mkdir -p "$HOME/.local/share/applications"
+printf '%s\n' '[Desktop Entry]' Type=Application Name=Notes 'Comment=Quick notes' 'Exec=qs ipc call ui notes' Icon=accessories-notes 'Categories=Utility;' \
+    > "$HOME/.local/share/applications/rice-notes.desktop"
+printf '%s\n' '[Desktop Entry]' Type=Application Name=Calendar 'Comment=Month and events' 'Exec=qs ipc call ui calendar' Icon=office-calendar 'Categories=Utility;' \
+    > "$HOME/.local/share/applications/rice-calendar.desktop"
+
+"$conf/hypr/scripts/hide-apps"
+"$conf/hypr/scripts/firefox-theme"
+
+# Spotify in the wallpaper colors, spicetify is only in the AUR
+if command -v yay >/dev/null; then yay -S --needed spicetify-bin || echo "spicetify is skipped, Spotify keeps its own look."; fi
+[[ ! -f /usr/share/applications/spotify-launcher.desktop ]] ||
+    sed "s|^Exec=spotify-launcher|Exec=$conf/hypr/scripts/spotify|" /usr/share/applications/spotify-launcher.desktop > "$HOME/.local/share/applications/spotify-launcher.desktop"
+
+# ---- AI usage ----
+# Claude Code and the Antigravity CLI hand over their limits through their status line.
+status_line() {
+    local file=$1 new
+    mkdir -p "$(dirname "$file")"
+    [[ -s $file ]] || echo '{}' > "$file"
+    jq -e 'has("statusLine") | not' "$file" >/dev/null 2>&1 || { echo "Left as it is: $file"; return 0; }
+    new=$(jq '.statusLine = {type: "command", command: "~/.config/hypr/scripts/ai-usage statusline"}' "$file")
+    printf '%s\n' "$new" > "$file"
+}
+if command -v claude >/dev/null || [[ -d $HOME/.claude ]]; then status_line "$HOME/.claude/settings.json"; fi
+if command -v agy >/dev/null || [[ -d $HOME/.gemini/antigravity-cli ]]; then status_line "$HOME/.gemini/antigravity-cli/settings.json"; fi
+
+# ---- Tests before every commit ----
+[[ ! -d $HOME/.local/share/rice.git ]] || git --git-dir="$HOME/.local/share/rice.git" config core.hooksPath "$here/hooks"
+
+# ---- Login screen ----
+login_screen() {
+    local dm=$etc/systemd/system/display-manager.service
+    if ! getent passwd greeter >/dev/null; then echo "User \"greeter\" is missing, the login screen was skipped."; return 1; fi
+    if [[ -L $dm && $(readlink "$dm") != *greetd.service ]]; then
+        echo "$(basename "$(readlink "$dm")") is already set up as login screen, so it stays."
+        return 1
+    fi
+    # an incomplete copy must not become the login screen
+    sudo install -d -m 755 "$etc/greetd/rice" &&
+        sudo install -m 644 "$here"/system/greeter/{shell.qml,hyprland.lua,settings.lua,monitors.lua} "$etc/greetd/rice/" &&
+        sudo install -m 755 "$here/system/greeter/start" "$etc/greetd/rice/start" || return 1
+    # belongs to you, so the login screen can follow your wallpaper
+    sudo install -d -m 755 -o "$(id -un)" "$greeter"
+    [[ ! -f $etc/greetd/config.toml || -f $etc/greetd/config.toml.before-rice ]] || sudo cp -- "$etc/greetd/config.toml" "$etc/greetd/config.toml.before-rice"
+    sudo tee "$etc/greetd/config.toml" >/dev/null <<'TOML'
+[terminal]
+vt = 1
+
+[default_session]
+command = "/etc/greetd/rice/start"
+user = "greeter"
+TOML
+    sudo systemctl enable greetd.service
+    sudo systemctl set-default graphical.target
+}
+login_screen || true
+sudo systemctl enable --now bluetooth.service || echo "Bluetooth could not be started. It is off if there is no adapter."
+
+# ---- Colors ----
+main=$(jq -r '.wallpapers[.primary // ""] // ([.wallpapers[]] | first) // ""' "$settings")
+env -u WAYLAND_DISPLAY "$conf/hypr/scripts/recolor" "$main"
+env -u WAYLAND_DISPLAY "$conf/hypr/scripts/apply-idle"
+
+echo
+echo "Done. Restart the computer now."
+echo "Boot screen, if you like:  sudo $here/system/install"
+echo "GitHub heatmap:            gh auth login"

@@ -1,0 +1,8 @@
+[Plymouth Theme]
+Name=Rice Arch
+Description=A steaming bowl of rice
+ModuleName=script
+
+[script]
+ImageDir=/usr/share/plymouth/themes/rice-arch
+ScriptFile=/usr/share/plymouth/themes/rice-arch/rice-arch.script

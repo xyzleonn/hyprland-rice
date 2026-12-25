@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+# profile list | covers | save NAME | delete NAME | export NAME FILE | import FILE
+# A profile is settings.json without the things that belong to this computer:
+# monitors and the city for the weather.
+set -euo pipefail
+dir=$HOME/.config/rice/profiles
+json=$HOME/.config/rice/settings.json
+strip='del(.monitors, .primary, .placeName, .placeLat, .placeLon)'
+mkdir -p "$dir"
+name() {
+    local n=${1//[^[:alnum:] _-]/}
+    [[ -n ${n// /} ]] || { echo "A profile needs a name." >&2; exit 1; }
+    printf '%s' "${n:0:40}"
+}
+case ${1:-} in
+    list)   for f in "$dir"/*.json; do [[ ! -e $f ]] || basename -- "$f" .json; done ;;
+    covers) # name -> a wallpaper of it, for the pictures of the quick choice
+        for f in "$dir"/*.json; do
+            [[ ! -e $f ]] || jq -c --arg n "$(basename -- "$f" .json)" '{($n): ([.wallpapers? | objects | .[] | strings][0] // "")}' "$f" 2>/dev/null || true
+        done | jq -cs 'add // {}' ;;
+    save)   n=$(name "${2:-}"); jq "$strip" "$json" > "$dir/.new"; mv -- "$dir/.new" "$dir/$n.json" ;;
+    delete) n=$(name "${2:-}"); rm -f -- "$dir/$n.json" ;;
+    export) n=$(name "${2:-}"); cp -- "$dir/$n.json" "${3:?FILE}" ;;
+    import)
+        n=$(name "$(basename -- "${2:?FILE}" .json)")
+        jq -e 'type == "object" and has("rounding")' "$2" >/dev/null 2>&1 || { echo "This file is not a profile." >&2; exit 1; }
+        while [[ -e $dir/$n.json ]]; do n="$n 2"; done
+        jq "$strip" "$2" > "$dir/.new"; mv -- "$dir/.new" "$dir/$n.json" ;;
+    *) echo "usage: profile list|covers|save|delete|export|import" >&2; exit 2 ;;
+esac

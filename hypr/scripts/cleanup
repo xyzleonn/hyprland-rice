@@ -1,0 +1,233 @@
+#!/usr/bin/env python3
+"""Frees disk space (Settings > Clean up). Nothing is removed without being asked for by name.
+
+cleanup scan                      as JSON: { items: [{ id, size, count, names, note, command }] }. Changes nothing.
+cleanup remove trash              empties the trash
+cleanup remove thumbnails         deletes what is in ~/.cache/thumbnails
+cleanup remove recordings FILE... moves these recordings to the trash, if they are still older than 30 days
+cleanup term cache                for a terminal: sudo paccache -rk2
+cleanup term orphans PACKAGE...   for a terminal: sudo pacman -Rns, only what is still an orphan. pacman asks first.
+cleanup term yay|paru             for a terminal: lets the helper clean its AUR cache, it asks first
+"""
+import json, os, re, shutil, stat, subprocess, sys, time
+from pathlib import Path
+
+HOME = Path.home()
+RECORDINGS = "Videos/Recordings"
+THUMBNAILS = ".cache/thumbnails"
+TRASH = ".local/share/Trash"
+VIDEOS = (".mp4", ".mkv", ".webm", ".mov", ".gif")
+DAYS = 30
+UNITS = {"B": 1, "KiB": 1024, "MiB": 1024**2, "GiB": 1024**3, "TiB": 1024**4}
+
+
+def run(command):
+    return subprocess.run(command, capture_output=True, text=True, timeout=120, stdin=subprocess.DEVNULL, env=os.environ | {"LC_ALL": "C"})
+
+
+def folder(relative):
+    """The folder below HOME, or None if it is missing. A link anywhere on the way is refused."""
+    path = HOME
+    for part in Path(relative).parts:
+        path = path / part
+        if path.is_symlink():
+            raise Refused(f"~/{path.relative_to(HOME)} is a link, so it is left alone.")
+    return path if path.is_dir() else None
+
+
+class Refused(Exception):
+    pass
+
+
+def measure(path):
+    """(bytes, files) below path, links count as themselves and are not followed"""
+    size = count = 0
+    todo = [path]
+    while todo:
+        try:
+            with os.scandir(todo.pop()) as entries:
+                for entry in entries:
+                    try:
+                        if entry.is_dir(follow_symlinks=False):
+                            todo.append(entry.path)
+                        else:
+                            size += entry.stat(follow_symlinks=False).st_size
+                            count += 1
+                    except OSError:
+                        pass
+        except OSError:
+            pass
+    return size, count
+
+
+def old(path):
+    """A real video file that was not touched for DAYS days"""
+    try:
+        s = path.lstat()
+    except OSError:
+        return None
+    ok = stat.S_ISREG(s.st_mode) and path.suffix.lower() in VIDEOS and s.st_mtime < time.time() - DAYS * 86400
+    return s if ok else None
+
+
+def package_cache():
+    r = run(["paccache", "-dk2", "--nocolor"])
+    if r.returncode:
+        raise Refused("paccache could not look at the cache.")
+    m = re.search(r"(\d+) candidates? \(disk space saved: ([\d.]+) ?([KMGT]?i?B)\)", r.stdout)
+    if not m:
+        if "no candidate" in r.stdout:
+            return {"size": 0, "count": 0}
+        raise Refused("The answer of paccache was not understood.")
+    return {"size": int(float(m[2]) * UNITS.get(m[3], 1)), "count": int(m[1])}
+
+
+def orphan_names():
+    r = run(["pacman", "-Qdtq"])
+    # 1 without a word means there are none
+    if r.returncode and (r.returncode != 1 or r.stderr.strip()):
+        raise Refused("pacman could not list the orphaned packages.")
+    return r.stdout.split()
+
+
+def orphans():
+    names = orphan_names()
+    size = 0
+    if names:
+        for number, unit in re.findall(r"^Installed Size\s*:\s*([\d.]+) (\S+)", run(["pacman", "-Qi", "--", *names]).stdout, re.M):
+            size += int(float(number) * UNITS.get(unit, 1))
+    return {"size": size, "count": len(names), "names": names}
+
+
+def trash():
+    path = folder(TRASH)
+    if not path:
+        return {"size": 0, "count": 0}
+    files = path / "files"
+    count = len(os.listdir(files)) if files.is_dir() and not files.is_symlink() else 0
+    return {"size": measure(path)[0], "count": count}
+
+
+def recordings():
+    path = folder(RECORDINGS)
+    found = sorted((p.name, s.st_size) for p in path.iterdir() if (s := old(p))) if path else []
+    return {"size": sum(s for _, s in found), "count": len(found), "names": [n for n, _ in found]}
+
+
+def thumbnails():
+    path = folder(THUMBNAILS)
+    size, count = measure(path) if path else (0, 0)
+    return {"size": size, "count": count}
+
+
+def aur(helper):
+    path = folder(f".cache/{helper}")
+    if not path:
+        return None
+    size, count = measure(path)
+    # without the helper there is only the size to show
+    return {"size": size, "count": count, "command": f"{helper} -Sc --aur" if shutil.which(helper) else ""}
+
+
+def scan():
+    items = []
+    for name, look in (("cache", package_cache), ("orphans", orphans), ("trash", trash), ("recordings", recordings), ("thumbnails", thumbnails),
+                       ("yay", lambda: aur("yay")), ("paru", lambda: aur("paru"))):
+        item = {"id": name, "size": 0, "count": 0, "names": [], "note": "", "command": ""}
+        try:
+            found = look()
+            if found is None:
+                continue
+            item |= found
+        except Refused as e:
+            item["note"] = str(e)
+        except FileNotFoundError:
+            item["note"] = "paccache is missing, install pacman-contrib." if name == "cache" else "pacman is missing." if name == "orphans" else "It could not be read."
+        except (OSError, subprocess.TimeoutExpired):
+            item["note"] = "It could not be read."
+        items.append(item)
+    return {"items": items}
+
+
+def remove_trash():
+    r = run(["gio", "trash", "--empty"])
+    if r.returncode:
+        return False, r.stderr.strip() or "The trash could not be emptied."
+    return True, "The trash is empty."
+
+
+def remove_thumbnails():
+    path = folder(THUMBNAILS)
+    failed = 0
+    for entry in list(path.iterdir()) if path else []:
+        try:
+            # rmtree does not follow links, and a link itself is only unlinked
+            if entry.is_dir() and not entry.is_symlink():
+                shutil.rmtree(entry)
+            else:
+                entry.unlink()
+        except FileNotFoundError:
+            pass
+        except OSError:
+            failed += 1
+    return not failed, f"{failed} entries could not be deleted." if failed else "The thumbnails are gone."
+
+
+def remove_recordings(names):
+    path = folder(RECORDINGS)
+    moved = kept = failed = 0
+    for name in names:
+        # only a plain name in this folder, and old enough right now
+        if not path or Path(name).name != name or not old(path / name):
+            kept += 1
+        elif run(["gio", "trash", "--", str(path / name)]).returncode:
+            failed += 1
+        else:
+            moved += 1
+    text = f"{moved} recordings moved to the trash."
+    if kept:
+        text += f" {kept} left alone, they are gone or not old anymore."
+    if failed:
+        text += f" {failed} could not be moved and are still there."
+    return not failed, text
+
+
+def term(what, names):
+    if what == "cache" and not names:
+        subprocess.run(["sudo", "paccache", "-rk2"])
+    elif what == "orphans" and names:
+        current = set(orphan_names())
+        wanted = [n for n in names if n in current and not n.startswith("-")]
+        if left := [n for n in names if n not in wanted]:
+            print("Not an orphan anymore, left alone:", " ".join(left))
+        if wanted:
+            subprocess.run(["sudo", "pacman", "-Rns", "--", *wanted])
+    elif what in ("yay", "paru") and not names:
+        subprocess.run([what, "-Sc", "--aur"])
+    else:
+        sys.exit(__doc__)
+
+
+if __name__ == "__main__":
+    match sys.argv[1:]:
+        case ["scan"]:
+            print(json.dumps(scan()))
+        case ["remove", what, *names] if what == "recordings" or (what in ("trash", "thumbnails") and not names):
+            try:
+                ok, text = remove_recordings(names) if what == "recordings" else remove_trash() if what == "trash" else remove_thumbnails()
+            except Refused as e:
+                ok, text = False, str(e)
+            except (OSError, subprocess.TimeoutExpired):
+                ok, text = False, "It did not work."
+            print(json.dumps({"ok": ok, "text": text}))
+        case ["term", what, *names]:
+            try:
+                term(what, names)
+                input("\nEnter closes this window. ")
+            except (KeyboardInterrupt, EOFError):
+                pass
+            except (Refused, OSError, subprocess.TimeoutExpired) as e:
+                print(e)
+                input("\nEnter closes this window. ")
+        case _:
+            sys.exit(__doc__)

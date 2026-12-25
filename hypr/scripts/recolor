@@ -1,0 +1,71 @@
+#!/usr/bin/env bash
+# recolor PICTURE: derive the colors of every app from it. Called by the shell.
+set -euo pipefail
+
+conf=$HOME/.config
+state=$HOME/.local/state/rice
+look=$("${BASH_SOURCE[0]%/*}/look" 2>/dev/null || echo '{}') # settings and theme
+setting() { jq -r --arg d "$2" ".$1 | if . == null then \$d else . end" <<< "$look" 2>/dev/null || echo "$2"; }
+
+img=$(realpath -- "${1:?recolor PICTURE}")
+[[ -f $img ]] || { echo "Not a picture: $1" >&2; exit 1; }
+opacity=$(setting opacity 75)
+mode=dark; [[ $(setting dark true) == true ]] || mode=light
+mkdir -p "$state/firefox" "$conf"/{gtk-3.0,gtk-4.0,vesktop/settings,rustcord/themes,spicetify/Themes/Rice}
+
+own=$("${BASH_SOURCE[0]%/*}/look" colors 2>/dev/null || echo '{}') # fixed colors, if the theme has them
+
+style=$(setting colorStyle scheme-vibrant) accent=$(setting accent "")
+main=$(jq -r '.colors.primary // ""' <<< "$own")
+if [[ -n $main ]]; then
+    # Material makes a full set out of the main color, then those the theme names replace theirs.
+    scheme=$(mktemp); trap 'rm -f -- "$scheme"' EXIT
+    matugen color hex "$main" --mode "$mode" --type scheme-tonal-spot --dry-run --json hex --quiet | jq --arg mode "$mode" --argjson own "$own" '
+        {surface: ["background", "surface", "surface_dim", "surface_container_lowest", "surface_container_low"],
+         raised: ["surface_container", "surface_container_high", "outline_variant"], high: ["surface_container_highest", "surface_variant", "primary_container", "secondary_container", "tertiary_container"],
+         text: ["on_background", "on_surface", "on_primary_container", "on_secondary_container", "on_tertiary_container"], muted: ["on_surface_variant"], outline: ["outline"],
+         primary: ["primary", "primary_fixed", "surface_tint"], ink: ["on_primary", "on_secondary", "on_tertiary", "on_error"],
+         secondary: ["secondary", "secondary_fixed"], tertiary: ["tertiary", "tertiary_fixed"], error: ["error"]} as $roles
+        | reduce ($own.colors | to_entries[]) as $c (.; reduce ($roles[$c.key] // [])[] as $r (.; .colors[$r][$mode].color = $c.value | .colors[$r].default.color = $c.value))' > "$scheme"
+    matugen json "$scheme" --mode "$mode" --quiet
+elif [[ $accent =~ ^#[0-9a-fA-F]{6}$ ]]; then
+    matugen color hex "$accent" --mode "$mode" --type "$style" --quiet
+else
+    matugen image "$img" --mode "$mode" --type "$style" --source-color-index 0 --quiet
+fi
+sed -i "s/@ALPHA@/$(printf '%d.%02d' $((opacity / 100)) $((opacity % 100)))/" "$conf/foot/colors.ini"
+# the terminal may stay dark in a light theme
+while IFS=$'\t' read -r key val; do sed -i "s/^$key=.*/$key=${val#\#}/" "$conf/foot/colors.ini"; done \
+    < <(jq -r '.terminal // {} | to_entries[] | "\(.key)\t\(.value)"' <<< "$own")
+
+"${BASH_SOURCE[0]%/*}/sync-login" "$img"
+"${BASH_SOURCE[0]%/*}/apply-lock"
+"${BASH_SOURCE[0]%/*}/folder-icons" >/dev/null || true
+
+[[ -n ${WAYLAND_DISPLAY:-} ]] || exit 0
+hyprctl reload >/dev/null 2>&1 || true
+gsettings set org.gnome.desktop.interface color-scheme "prefer-$mode" 2>/dev/null || true
+theme=adw-gtk3; [[ $mode == light ]] || theme=adw-gtk3-dark
+# switching once makes open GTK apps read the new colors
+gsettings set org.gnome.desktop.interface gtk-theme "" 2>/dev/null || true
+gsettings set org.gnome.desktop.interface gtk-theme "$theme" 2>/dev/null || true
+
+font=$(setting font "JetBrainsMono Nerd Font")
+size=$(jq -r '11 * (.textScale // 1) | round' <<< "$own")
+gsettings set org.gnome.desktop.interface font-name "$font $size" 2>/dev/null || true
+
+# Recolor open foot windows by writing OSC sequences to their terminals.
+seq=''
+while IFS='=' read -r key val; do
+    case $key in
+        background) seq+=$'\e]11;['$opacity']#'$val$'\e\\' ;;
+        foreground) seq+=$'\e]10;#'$val$'\e\\' ;;
+        regular?)   seq+=$'\e]4;'${key#regular}';#'$val$'\e\\' ;;
+        bright?)    seq+=$'\e]4;'$((${key#bright} + 8))';#'$val$'\e\\' ;;
+    esac
+done < "$conf/foot/colors.ini"
+for pid in $(pgrep -u "$UID" -x foot || true); do
+    for tty in $(ps -o tty= --ppid "$pid" | sort -u); do
+        if [[ $tty == pts/* && -w /dev/$tty ]]; then printf '%s' "$seq" > "/dev/$tty"; fi
+    done
+done

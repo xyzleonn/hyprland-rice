@@ -1,0 +1,89 @@
+#!/usr/bin/env python3
+"""Pinned entries of the clipboard (quickshell/panels/Clipboard.qml). They stay when the history is cleared.
+
+clips list         as JSON, the newest first: [{ id, text, image, file }], text is shortened as in cliphist
+clips add          pins the entry of cliphist with the id in $RICE_ID, prints the list
+clips remove ID    unpins one, prints the list
+clips copy ID      puts it into the clipboard
+"""
+import hashlib, json, os, re, subprocess, sys, tempfile
+from pathlib import Path
+
+HERE = Path.home() / ".local/state/rice/clips"
+KINDS = {b"\x89PNG\r\n": "image/png", b"\xff\xd8\xff": "image/jpeg", b"GIF8": "image/gif", b"BM": "image/bmp"}
+NAMES = {"image/png": "png", "image/jpeg": "jpg", "image/gif": "gif", "image/bmp": "bmp", "image/webp": "webp"}
+
+
+def kind(data):
+    if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return "image/webp"
+    found = next((k for start, k in KINDS.items() if data.startswith(start)), "")
+    # a text may begin with BM too
+    return "" if found == "image/bmp" and b"\0" not in data[:64] else found
+
+
+def preview(data):
+    text = " ".join(data.decode(errors="replace").split())
+    return text if len(text) <= 100 else text[:100] + "…"
+
+
+def listing():
+    files = []
+    for f in HERE.glob("*"):
+        try:
+            if f.is_file():
+                files.append((f.stat().st_mtime_ns, f))
+        except OSError:
+            continue
+    rows = []
+    for _, file in sorted(files, key=lambda item: -item[0]):
+        try:
+            data = file.read_bytes()
+        except OSError:
+            continue
+        image = kind(data)
+        rows.append({"id": file.name, "text": f"Picture, {NAMES[image]}, {max(1, len(data) // 1024)} KB" if image else preview(data), "image": bool(image), "file": str(file)})
+    print(json.dumps(rows))
+
+
+def pinned(name):
+    file = HERE / name
+    if not re.fullmatch(r"[0-9a-f]{64}", name) or not file.is_file():
+        sys.exit("This one is not pinned.")
+    return file
+
+
+os.umask(0o077)  # it may be private
+match sys.argv[1:]:
+    case ["list"]:
+        listing()
+    case ["add"]:
+        data = subprocess.run(["cliphist", "decode"], input=os.environ.get("RICE_ID", "").encode(), stdout=subprocess.PIPE, check=True).stdout
+        if data:
+            HERE.mkdir(parents=True, exist_ok=True)
+            target = HERE / hashlib.sha256(data).hexdigest()
+            tmp_name = None
+            try:
+                with tempfile.NamedTemporaryFile(dir=HERE, delete=False) as tmp:
+                    tmp_name = tmp.name
+                    tmp.write(data)
+                os.replace(tmp_name, target)
+            except BaseException:
+                if tmp_name:
+                    try:
+                        os.unlink(tmp_name)
+                    except OSError:
+                        pass
+                raise
+        listing()
+    case ["remove", name]:
+        pinned(name).unlink()
+        listing()
+    case ["copy", name]:
+        file = pinned(name)
+        with open(file, "rb", buffering=0) as f:  # wl-copy goes on where this one stops
+            image = kind(f.read(64))
+            f.seek(0)
+            subprocess.run(["wl-copy", *(["--type", image] if image else [])], stdin=f, check=True)
+    case _:
+        sys.exit(__doc__)

@@ -1,0 +1,462 @@
+#!/usr/bin/env python3
+"""AI usage for the bar: Claude Code, Codex and Antigravity.
+
+statusline  Claude Code and the Antigravity CLI run this and pass their session as
+            JSON. Keeps the plan limits in ai-limits.json and prints a status line.
+poll        The shell runs this every 2 minutes. Takes the limits from Codex's newest
+            session logs, if there are any, and tells when a full limit is free again.
+refresh     Asks Claude Code for the limits of right now, as /usage does. That costs no tokens.
+            Prints { "problem": TEXT }, empty if all went well.
+tokens      Prints the tokens of the last 7 days from the logs of Claude Code and Codex.
+"""
+import fcntl
+import hashlib
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+from contextlib import contextmanager
+from datetime import datetime, timedelta
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+STATE = Path.home() / ".local/state/rice/ai-limits.json"
+CACHE = Path.home() / ".cache/rice/ai-tokens.json"
+LOGS = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude") / "projects"
+CODEX = Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex")
+NAMES = {"claude": "Claude", "codex": "Codex", "antigravity": "Antigravity"}
+WARN = 90
+# some tools count the reset time from now, so it moves a little
+SAME_WINDOW = 600
+HOUR, DAY = 3600, 86400
+
+
+def as_dict(value):
+    return value if isinstance(value, dict) else {}
+
+
+def is_number(value):
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+def load(text):
+    try:
+        return as_dict(json.loads(text))
+    except ValueError:
+        return {}
+
+
+def timestamp(text):
+    try:
+        return datetime.fromisoformat(text.replace("Z", "+00:00")).timestamp()
+    except (ValueError, AttributeError):
+        return None
+
+
+# Limits: { key: { title, span, used, resets_at } } with span in seconds, None if unknown, and used in percent.
+
+def claude_limits(session):
+    limits = {}
+    for key, title, span in (("five_hour", "5 hours", 5 * HOUR), ("seven_day", "Week", 7 * DAY)):
+        w = as_dict(as_dict(session.get("rate_limits")).get(key))
+        if is_number(w.get("used_percentage")) and is_number(w.get("resets_at")):
+            limits[key] = {"title": title, "span": span, "used": w["used_percentage"], "resets_at": w["resets_at"]}
+    return limits
+
+
+def bucket_title(key):
+    group, _, span = key.rpartition("-")
+    group = {"gemini": "Gemini", "3p": "Claude/GPT"}.get(group)
+    span = {"5h": "5 hours", "weekly": "Week"}.get(span)
+    return f"{group} {span}" if group and span else key.replace("-", " ").capitalize()
+
+
+def antigravity_limits(session):
+    limits = {}
+    for key, bucket in as_dict(session.get("quota")).items():
+        bucket = as_dict(bucket)
+        left, resets = bucket.get("remaining_fraction"), timestamp(bucket.get("reset_time"))
+        if is_number(left) and resets and not bucket.get("disabled"):
+            span = 5 * HOUR if key.endswith("-5h") else 7 * DAY if key.endswith("-weekly") else None
+            limits[key] = {"title": bucket_title(key), "span": span, "used": round(100 * (1 - left), 2), "resets_at": int(resets)}
+    return limits
+
+
+def codex_limits():
+    """The limits after Codex's last answer and when that was."""
+    newest, limits = 0, {}
+    logs = sorted(CODEX.glob("sessions/**/rollout-*.jsonl"), key=lambda p: p.stat().st_mtime)
+    for path in logs[-5:]:
+        for at, payload in codex_events(path, "token_count"):
+            rates = as_dict(payload.get("rate_limits"))
+            # single models can have limits of their own, the plan's is called codex
+            if at < newest or rates.get("limit_id") not in (None, "codex"):
+                continue
+            found = {}
+            for key in ("primary", "secondary"):
+                w = as_dict(rates.get(key))
+                resets = w.get("resets_at")
+                if not is_number(resets) and is_number(w.get("resets_in_seconds")):
+                    resets = at + w["resets_in_seconds"]
+                if is_number(w.get("used_percent")) and is_number(resets):
+                    minutes = w.get("window_minutes")
+                    found[key] = {"title": window_title(minutes), "span": minutes * 60 if is_number(minutes) else None, "used": w["used_percent"], "resets_at": int(resets)}
+            if found:
+                newest, limits = at, found
+    return newest, limits
+
+
+def window_title(minutes):
+    if not is_number(minutes):
+        return "Limit"
+    hours = round(minutes / 60)
+    return "Week" if hours == 168 else f"{hours} hours" if hours < 48 else f"{round(hours / 24)} days"
+
+
+@contextmanager
+def open_state():
+    """The stored limits per tool. Written back at the end if something changed."""
+    STATE.parent.mkdir(parents=True, exist_ok=True)
+    with open(STATE.with_suffix(".lock"), "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        before = STATE.read_text() if STATE.exists() else ""
+        state = {k: as_dict(v) for k, v in load(before).items() if k in NAMES}
+        yield state
+        after = json.dumps(state)
+        if state and after != before:
+            tmp = STATE.with_suffix(".tmp")
+            tmp.write_text(after)
+            tmp.replace(STATE)
+
+
+def notify(title, body, icon):
+    try:
+        subprocess.Popen(["notify-send", "-a", "AI usage", "-i", icon, title, body],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    except OSError:
+        pass
+
+
+def full_at(limit, history):
+    """When the limit is used up at this pace, None if it is too early to tell.
+
+    Short windows go by the last hour, long ones by the average since they began,
+    which already has the nights in it.
+    """
+    used, span, now = limit["used"], limit["span"], history[-1][0]
+    if not span:
+        return None
+    start, before = history[0]
+    if now - start < 600: # not enough history
+        start, before = limit["resets_at"] - span, 0
+        if now - start < span / 10:
+            return None
+    pace = (used - before) / (now - start)
+    return int(now + max(0, 100 - used) / pace) if pace > 0 else None
+
+
+def group_name(tool, limit):
+    # Antigravity counts its own and other models separately
+    return f"{limit['title'].partition(' ')[0]} in {NAMES[tool]}" if tool == "antigravity" else NAMES[tool]
+
+
+def most_room(state, tool, limit, now):
+    """The group of models with the most left, apart from the one that is almost used up."""
+    groups = {}
+    for name, limits in state.items():
+        for w in limits.values():
+            if w["updated"] < now - 8 * DAY:
+                continue
+            group = group_name(name, w)
+            if group != group_name(tool, limit):
+                groups[group] = max(groups.get(group, 0), w["used"] if w["resets_at"] > now else 0)
+    best = min(groups, key=groups.get, default=None)
+    return f" Most room: {best}, {groups[best]:.0f}% used." if best and groups[best] < 75 else ""
+
+
+def store(tool, limits, updated, replace=False, sure=False):
+    """Keeps the limits of one tool, warns when one is almost used up, returns what is stored.
+
+    Several sessions report on their own, and an idle one may still hold older numbers.
+    These are left out, unless the caller knows the newest ones: sure for these limits,
+    replace if they are all there are.
+    """
+    now = time.time()
+    with open_state() as state:
+        stored = state.get(tool, {})
+        kept, warn = {} if replace else dict(stored), []
+        for key, new in limits.items():
+            old = as_dict(stored.get(key))
+            same = abs(new["resets_at"] - old.get("resets_at", 0)) <= SAME_WINDOW
+            if not (replace or sure) and (new["used"] < old.get("used", 0) if same else new["resets_at"] < old.get("resets_at", 0)):
+                continue
+            notified = same and old.get("notified", False)
+            if new["used"] >= WARN and new["resets_at"] > now and not notified:
+                notified = True
+                warn.append(new)
+            # one sample a minute for the last hour
+            short = (new["span"] or 0) <= DAY
+            history = [h for h in old.get("history", []) if h[0] > updated - HOUR] if same and short else []
+            samples = history + [[int(updated), new["used"]]]
+            if short and (not history or updated - history[-1][0] >= 60):
+                history = samples
+            kept[key] = {**new, "updated": int(updated), "notified": notified, "full_at": full_at(new, samples), "history": history}
+        if kept:
+            state[tool] = kept = dict(sorted(kept.items(), key=lambda x: x[1]["title"]))
+        for w in warn:
+            notify(f"{NAMES[tool]} limit almost reached", f"{w['title']}: {w['used']:.0f}% used.{most_room(state, tool, w, now)}", "dialog-warning")
+    return kept
+
+
+def tell_resets():
+    now = time.time()
+    with open_state() as state:
+        for tool, limits in state.items():
+            for w in limits.values():
+                if w.get("notified") and w["resets_at"] <= now:
+                    w["notified"] = False
+                    # after a longer break this is no news
+                    if w["resets_at"] > now - DAY / 2:
+                        notify(f"{NAMES[tool]} is free again", w["title"], "dialog-information")
+
+
+def statusline():
+    session, now = load(sys.stdin.read()), time.time()
+    tool = "antigravity" if session.get("product") == "antigravity" else "claude"
+    read = antigravity_limits if tool == "antigravity" else claude_limits
+    stored = store(tool, read(session), now)
+    parts = [as_dict(session.get("model")).get("display_name") or NAMES[tool]]
+    parts += [f"{w['title']} {w['used']:.0f}%" for w in stored.values() if w["resets_at"] > now]
+    print(" · ".join(parts))
+
+
+def poll():
+    updated, limits = codex_limits()
+    if limits:
+        store("codex", limits, updated, replace=True)
+    tell_resets()
+
+
+def reset_time(text, now):
+    """When "Resets Dec 24, 3:30pm (Europe/Berlin)" or "Resets in 4 hr 38 min" is, None if it says something else."""
+    if m := re.match(r"\W*resets? in ((?:\d+ ?[a-z]+[ ,]*)+)", text, re.I):
+        parts = re.findall(r"(\d+) ?([dhm])", m[1].lower())
+        return int(now + sum(int(n) * {"d": DAY, "h": HOUR, "m": 60}[u] for n, u in parts)) if parts else None
+    m = re.match(r"\W*resets? (?:at )?(?:([a-z]{3})[a-z]* (\d\d?),?(?: at)? )?(\d\d?)(?::(\d\d))? ?([ap]m)?(?: \(([\w/+-]+)\))?", text, re.I)
+    if not m:
+        return None
+    month, day, hour, minute, half, zone = m.groups()
+    try:
+        here = datetime.fromtimestamp(now, ZoneInfo(zone) if zone else None).astimezone(ZoneInfo(zone) if zone else None)
+        hour = int(hour) % 12 + 12 * (half.lower() == "pm") if half else int(hour)
+        at = here.replace(hour=hour, minute=int(minute or 0), second=0, microsecond=0)
+        if month:
+            at = at.replace(month=datetime.strptime(month, "%b").month, day=int(day))
+            if at < here - timedelta(days=30):
+                at = at.replace(year=at.year + 1)
+        elif at < here:
+            at += timedelta(days=1)
+    except (ValueError, OSError):  # ZoneInfo has its own kinds of both
+        return None
+    return int(at.timestamp())
+
+
+def usage_limits(text, now):
+    """The limits out of the text of /usage"""
+    limits = {}
+    for key, title, span, name in (("five_hour", "5 hours", 5 * HOUR, r"current session"), ("seven_day", "Week", 7 * DAY, r"current week(?: \(all models\))?(?! \()")):
+        m = re.search(name + r"[^%\d]{0,120}(\d+(?:\.\d+)?)% used([^%]{0,120})", text, re.I)
+        resets = m and reset_time(m[2], now)
+        if resets and now < resets <= now + span + HOUR:
+            limits[key] = {"title": title, "span": span, "used": float(m[1]), "resets_at": resets}
+    return limits
+
+
+def cached_limits(now):
+    """(when, limits) out of the answer Claude Code keeps from its last look at the plan, the same numbers /usage shows.
+
+    Newer versions print no limits without a terminal, but keep them here. Only this one entry is read, the login is in another file.
+    """
+    config = os.environ.get("CLAUDE_CONFIG_DIR")
+    try:
+        kept = as_dict(load((Path(config) if config else Path.home()).joinpath(".claude.json").read_text()).get("cachedUsageUtilization"))
+    except (OSError, UnicodeDecodeError):
+        return 0, {}
+    at, limits = kept.get("fetchedAtMs"), {}
+    if not is_number(at) or not now - DAY < at / 1000 <= now + 60:
+        return 0, {}
+    for key, title, span in (("five_hour", "5 hours", 5 * HOUR), ("seven_day", "Week", 7 * DAY)):
+        w = as_dict(as_dict(kept.get("utilization")).get(key))
+        resets = timestamp(w.get("resets_at"))
+        if is_number(w.get("utilization")) and resets and resets > now:
+            limits[key] = {"title": title, "span": span, "used": w["utilization"], "resets_at": int(resets)}
+    return at / 1000, limits
+
+
+def ask_claude():
+    """Returns what went wrong. Claude Code uses its own login, nothing here reads it."""
+    home = Path.home()
+    # the shell may not know the folders the terminal has
+    program = shutil.which("claude") or next((str(p) for p in (home / ".local/bin/claude", home / ".claude/local/claude", home / ".bun/bin/claude") if os.access(p, os.X_OK)), None)
+    if not program:
+        return "Claude Code is not installed."
+    try:
+        r = subprocess.run([program, "-p", "/usage", "--output-format", "json", "--no-session-persistence", "--strict-mcp-config"], cwd=home,
+                           stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=40)
+    except subprocess.TimeoutExpired:
+        return "Claude Code did not answer."
+    except OSError:
+        return "Claude Code does not start."
+    now = time.time()
+    limits = usage_limits(str(load(r.stdout).get("result") or ""), now)
+    if limits:
+        # these are the newest there are, even if they are lower than before
+        store("claude", limits, now, sure=True)
+        return ""
+    at, limits = cached_limits(now)
+    with open_state() as state:
+        known = {k: w.get("updated", 0) for k, w in state.get("claude", {}).items()}
+    if newer := {k: w for k, w in limits.items() if at > known.get(k, 0)}:
+        store("claude", newer, at, sure=True)
+    if limits and now - at < 600:
+        return ""
+    if r.returncode or load(r.stdout).get("is_error"):
+        return "Claude Code reports an error. Open it once in a terminal."
+    config = Path(os.environ.get("CLAUDE_CONFIG_DIR") or home / ".claude") / "settings.json"
+    try:
+        connected = "ai-usage" in json.dumps(load(config.read_text()).get("statusLine"))
+    except OSError:
+        connected = False
+    return "Claude Code shows no plan limits. They come with its next answer in the terminal." if connected else "Claude Code is not connected. Run ~/.config/rice/setup once."
+
+
+def refresh():
+    poll()
+    print(json.dumps({"problem": ask_claude()}))
+
+
+def codex_events(path, *types):
+    """(time, payload) of the wanted entries. An entry is named by its payload or by itself."""
+    try:
+        with open(path, errors="replace") as f:
+            lines = [line for line in f if any(t in line for t in types)]
+    except OSError:
+        return
+    for line in lines:
+        entry = load(line)
+        payload, at = as_dict(entry.get("payload")), timestamp(entry.get("timestamp"))
+        if entry.get("type") in types or payload.get("type") in types:
+            yield at or 0, payload
+
+
+def model_name(model):
+    if model.startswith("gpt-"):
+        return "GPT " + model[4:].replace("-", " ")
+    name = re.sub(r"^claude-|-\d{8}$", "", model)
+    family, _, version = name.partition("-")
+    return f"{family.capitalize()} {version.replace('-', '.')}".strip()
+
+
+def recent(root, pattern, since):
+    for path in root.glob(pattern):
+        try:
+            if path.stat().st_mtime >= since:
+                yield path
+        except OSError:
+            continue
+
+
+# Both yield (id, time, model, tokens) for the answers in one log. Logs repeat answers, the id tells.
+# Without cache reads: they repeat the whole conversation with every answer.
+
+def claude_answers(path):
+    try:
+        with open(path, errors="replace") as f:
+            lines = [line for line in f if '"assistant"' in line]
+    except OSError:
+        return
+    for line in lines:
+        entry = load(line)
+        message = as_dict(entry.get("message"))
+        usage, model = as_dict(message.get("usage")), message.get("model")
+        at = timestamp(entry.get("timestamp"))
+        if entry.get("type") == "assistant" and usage and model and not model.startswith("<") and at:
+            yield message.get("id"), at, model, sum(usage.get(k) or 0 for k in ("input_tokens", "cache_creation_input_tokens", "output_tokens"))
+
+
+def codex_answers(path):
+    model = "Codex"
+    for at, payload in codex_events(path, "turn_context", "token_count"):
+        model = payload.get("model") or model
+        info = as_dict(payload.get("info"))
+        last = as_dict(info.get("last_token_usage"))
+        if not last or not at:
+            continue
+        # forked sessions copy these entries, so the numbers themselves tell them apart
+        id = hashlib.sha1(json.dumps([info.get("total_token_usage"), last], sort_keys=True).encode()).hexdigest()
+        n = {k: last.get(k) or 0 for k in ("input_tokens", "cached_input_tokens", "output_tokens")}
+        yield id, at, model, max(0, n["input_tokens"] - n["cached_input_tokens"]) + n["output_tokens"]
+
+
+def answers(since):
+    """(time, model, tokens), every answer once. Logs that did not change since the last time are not read again."""
+    try:
+        before = load(CACHE.read_text())
+    except (OSError, UnicodeDecodeError):
+        before = {}
+    logs, seen = {}, set()
+    for read, paths in ((claude_answers, recent(LOGS, "**/*.jsonl", since)), (codex_answers, recent(CODEX, "*sessions/**/rollout-*.jsonl", since))):
+        for path in paths:
+            try:
+                s = path.stat()
+            except OSError:
+                continue
+            stamp, known = [s.st_mtime_ns, s.st_size], as_dict(before.get(str(path)))
+            logs[str(path)] = known if known.get("stamp") == stamp else {"stamp": stamp, "answers": list({a[0]: a for a in reversed([*read(path)]) if a[1] >= since}.values())}
+            for id, *answer in logs[str(path)]["answers"]:
+                if id not in seen:
+                    seen.add(id)
+                    yield answer
+    if logs != before:
+        CACHE.parent.mkdir(parents=True, exist_ok=True)
+        tmp_name = None
+        try:
+            with tempfile.NamedTemporaryFile("w", dir=CACHE.parent, delete=False) as tmp:
+                tmp_name = tmp.name
+                tmp.write(json.dumps(logs))
+            os.replace(tmp_name, CACHE)
+        except BaseException:
+            if tmp_name:
+                try:
+                    os.unlink(tmp_name)
+                except OSError:
+                    pass
+            raise
+
+
+def tokens():
+    today = datetime.now().date()
+    days = {today - timedelta(days=n): 0 for n in range(6, -1, -1)}
+    since = time.mktime(min(days).timetuple())
+    models = {}
+    for at, model, n in answers(since):
+        day = datetime.fromtimestamp(at).date()
+        if day in days:
+            days[day] += n
+            models[model_name(model)] = models.get(model_name(model), 0) + n
+    total = sum(models.values())
+    print(json.dumps({
+        "days": [{"day": d.strftime("%a"), "tokens": n} for d, n in days.items()],
+        "models": [{"name": m, "share": n / total} for m, n in sorted(models.items(), key=lambda x: -x[1]) if n],
+    }))
+
+
+if __name__ == "__main__":
+    commands = {"statusline": statusline, "poll": poll, "refresh": refresh, "tokens": tokens}
+    if len(sys.argv) != 2 or sys.argv[1] not in commands:
+        sys.exit("usage: ai-usage statusline|poll|refresh|tokens")
+    commands[sys.argv[1]]()

@@ -1,0 +1,315 @@
+#!/usr/bin/env python3
+"""Updates the rice from GitHub (Settings > System). It never throws away local changes or commits.
+
+rice-update check [--daily]  fetches main and prints JSON: { available, commits: [{ hash, subject, date }], blocked, current, ... }
+                             --daily only fetches if the last time is a day ago
+rice-update apply [HASH]     fast-forwards to what check found (HASH: only if it is still that)
+rice-update undo             goes back to the version before the last update, the branch main stays where it is
+
+apply and undo restart the shell, so they report with a notification and in ~/.local/state/rice/update.json.
+"""
+import fcntl, json, os, shutil, subprocess, sys, time
+from pathlib import Path
+
+HOME = Path.home()
+CONFIG = HOME / ".config"
+GIT = HOME / ".local/share/rice.git"
+STATE = HOME / ".local/state/rice"
+UPSTREAM = "refs/rice/upstream"
+PREVIOUS = "refs/rice/previous"
+
+
+class Problem(Exception):
+    pass
+
+
+def raw(*args, stdin=None):
+    env = {k: v for k, v in os.environ.items() if k not in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE")}
+    # reading must not take the index lock
+    env |= {"GIT_TERMINAL_PROMPT": "0", "GIT_OPTIONAL_LOCKS": "0", "LC_ALL": "C"}
+    return subprocess.run(["git", f"--git-dir={GIT}", f"--work-tree={CONFIG}", *args], cwd=CONFIG, capture_output=True, timeout=300,
+                          env=env, start_new_session=True, **({"input": stdin} if stdin is not None else {"stdin": subprocess.DEVNULL}))
+
+
+def git(*args):
+    r = raw(*args)
+    if r.returncode:
+        lines = os.fsdecode(r.stderr or r.stdout).strip().splitlines()
+        raise Problem("git: " + (lines[-1] if lines else "did not work"))
+    return os.fsdecode(r.stdout).strip()
+
+
+def zlist(*args):
+    return [os.fsdecode(p) for p in raw(*args).stdout.split(b"\0") if p]
+
+
+def commit(ref):
+    """the hash, or "" """
+    r = raw("rev-parse", "-q", "--verify", ref + "^{commit}")
+    return r.stdout.decode().strip() if r.returncode == 0 else ""
+
+
+def ancestor(a, b):
+    return raw("merge-base", "--is-ancestor", a, b).returncode == 0
+
+
+def branch():
+    r = raw("symbolic-ref", "--short", "-q", "HEAD")
+    return r.stdout.decode().strip() if r.returncode == 0 else ""
+
+
+def busy():
+    for name in ("index.lock", "HEAD.lock", "MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "BISECT_LOG", "rebase-merge", "rebase-apply", "sequencer"):
+        if (GIT / name).exists():
+            return f"Another git operation is running or was not finished ({name}). Finish it, then try again."
+    if raw("ls-files", "-u").stdout:
+        return "There are unresolved merge conflicts."
+    return ""
+
+
+def some(paths):
+    return ", ".join(paths[:5]) + (f" and {len(paths) - 5} more" if len(paths) > 5 else "")
+
+
+def tree(rev):
+    """{ path: (mode, object) }"""
+    out = {}
+    for line in zlist("ls-tree", "-r", "-z", "--full-tree", rev):
+        meta, path = line.split("\t", 1)
+        mode, _, obj = meta.split()
+        out[path] = (mode, obj)
+    return out
+
+
+def unchanged(path, entry):
+    """Is the file on disk exactly what the commit has? Read here, so that flags in the index cannot hide an edit."""
+    file, (mode, obj) = CONFIG / path, entry
+    try:
+        if mode == "120000":
+            if not file.is_symlink():
+                return False
+            now = raw("hash-object", "--stdin", stdin=os.fsencode(os.readlink(file))).stdout.decode().strip()
+        else:
+            if file.is_symlink() or not file.is_file():
+                return False
+            if raw("config", "--bool", "core.filemode").stdout.strip() != b"false" and bool(file.stat().st_mode & 0o100) != (mode == "100755"):
+                return False
+            now = git("hash-object", f"--path={path}", "--", str(file))
+    except (OSError, Problem):
+        return False
+    return now == obj
+
+
+def in_the_way(path, old):
+    """What keeps git from writing the new file `path`, or "" """
+    parts = Path(path).parts
+    for i in range(1, len(parts)):
+        parent = "/".join(parts[:i])
+        file = CONFIG / parent
+        if not os.path.lexists(file):
+            return ""
+        if parent in old:  # a tracked file that becomes a folder, checked with the others
+            return ""
+        if file.is_symlink() or not file.is_dir():
+            return parent
+    file = CONFIG / path
+    if not os.path.lexists(file):
+        return ""
+    if file.is_dir() and not file.is_symlink():
+        # a folder that becomes a file: fine only if all in it is tracked and goes away
+        for root, dirs, files in os.walk(file):
+            for name in files + [d for d in dirs if os.path.islink(os.path.join(root, d))]:
+                inside = os.path.relpath(os.path.join(root, name), CONFIG)
+                if inside not in old:
+                    return inside
+        return ""
+    return path
+
+
+def blockers(target):
+    """Why the work tree cannot go from HEAD to target, or "". Local commits are checked by the callers."""
+    if reason := busy():
+        return reason
+    old, new = tree("HEAD"), tree(target)
+    touched = {p for p in old.keys() | new.keys() if old.get(p) != new.get(p)}
+    local = set(zlist("diff", "--name-only", "--no-renames", "-z", "HEAD")) | set(zlist("diff", "--cached", "--name-only", "--no-renames", "-z", "HEAD"))
+    edited = {p for p in touched if p in local}
+    for p in touched & old.keys():
+        linked = any((CONFIG / Path(*Path(p).parts[:i])).is_symlink() for i in range(1, len(Path(p).parts)))
+        if linked or not unchanged(p, old[p]):
+            edited.add(p)
+    if edited:
+        return f"You changed files that the update changes too: {some(sorted(edited))}. Save them first (copy them away, or commit them)."
+    own = sorted({w for p in new.keys() - old.keys() if (w := in_the_way(p, old))})
+    if own:
+        return f"Files of yours would be overwritten: {some(own)}. Move them away first."
+    return ""
+
+
+def local_commits():
+    return f"There are local commits that are not on GitHub's main. Look at them with rice-git log {UPSTREAM[5:]}..HEAD."
+
+
+def update_blocker():
+    """Why apply would not work, or "" """
+    head, upstream, name = commit("HEAD"), commit(UPSTREAM), branch()
+    if name not in ("", "main"):
+        return f"You are on the branch {name}, updates go to main (rice-git checkout main)."
+    if not ancestor(head, upstream):
+        return local_commits()
+    main = commit("refs/heads/main")
+    if main and not ancestor(main, upstream):
+        return "The branch main has local commits that are not on GitHub's main."
+    return blockers(upstream)
+
+
+def undo_target():
+    previous = commit(PREVIOUS)
+    return previous if previous and previous != commit("HEAD") else ""
+
+
+def undo_blocker():
+    head, upstream = commit("HEAD"), commit(UPSTREAM)
+    if upstream and not ancestor(head, upstream):
+        return local_commits()
+    if not branch() and not git("for-each-ref", "--contains", head, "refs/heads", "refs/remotes", "refs/rice"):
+        return "The current version has commits that no branch holds."
+    return blockers(undo_target())
+
+
+def lock():
+    STATE.mkdir(parents=True, exist_ok=True)
+    handle = open(STATE / "update.lock", "w")
+    fcntl.flock(handle, fcntl.LOCK_EX)
+    return handle
+
+
+def check(daily=False):
+    out = {"available": False, "commits": [], "upstream": "", "blocked": "", "current": "", "problem": "", "undo": False, "undoBlocked": ""}
+    if not GIT.is_dir():
+        return out | {"problem": "The rice is not tracked with rice-git here."}
+    try:
+        with lock():
+            stamp = STATE / "update-checked"
+            fresh = stamp.exists() and 0 <= time.time() - stamp.stat().st_mtime < 86400
+            if not (daily and fresh and commit(UPSTREAM)):
+                try:
+                    r = raw("fetch", "--quiet", "--no-tags", "origin", "main")
+                    if r.returncode:
+                        out["problem"] = "GitHub could not be reached."
+                    else:
+                        git("update-ref", UPSTREAM, "FETCH_HEAD")
+                        stamp.touch()
+                except subprocess.TimeoutExpired:
+                    out["problem"] = "GitHub took too long to answer."
+            out["current"] = git("log", "-1", "--format=%h %s", "HEAD")
+            if upstream := commit(UPSTREAM):
+                log = git("log", "--format=%h%x09%cs%x09%s", f"HEAD..{upstream}")
+                out["commits"] = [dict(zip(("hash", "date", "subject"), line.split("\t", 2))) for line in log.splitlines()]
+                out["available"] = bool(out["commits"])
+                out["upstream"] = upstream
+                if out["available"]:
+                    out["blocked"] = update_blocker()
+            if undo_target():
+                out["undo"] = True
+                out["undoBlocked"] = undo_blocker()
+    except (Problem, OSError, subprocess.TimeoutExpired) as e:
+        out["problem"] = str(e) or "It did not work."
+    return out
+
+
+def packages():
+    """the missing ones of rice/packages.txt"""
+    try:
+        wanted = [w for line in (CONFIG / "rice/packages.txt").read_text().splitlines() for w in line.split("#")[0].split()]
+        # -T prints what is not installed, and knows what another package provides
+        r = subprocess.run(["pacman", "-T", "--", *wanted], capture_output=True, text=True, timeout=60)
+        return r.stdout.split()
+    except (OSError, subprocess.TimeoutExpired):
+        return []
+
+
+def apply(expected=""):
+    with lock():
+        head, upstream = commit("HEAD"), commit(UPSTREAM)
+        if not upstream:
+            raise Problem("Look for updates first.")
+        if expected and expected != upstream:
+            raise Problem("GitHub changed in the meantime, look at the list again.")
+        if head == upstream:
+            raise Problem("Already up to date.")
+        if reason := update_blocker():
+            raise Problem(reason)
+        name, main, before = branch(), commit("refs/heads/main"), commit(PREVIOUS)
+        git("update-ref", PREVIOUS, head)
+        # git checks again itself, and refuses instead of overwriting
+        r = raw("-c", "merge.autoStash=false", "merge", "--ff-only", "--no-overwrite-ignore", "--no-stat", upstream)
+        if r.returncode:
+            git("update-ref", PREVIOUS, before) if before else git("update-ref", "-d", PREVIOUS)
+            raise Problem("git did not update: " + " ".join(os.fsdecode(r.stderr).split())[:300])
+        if not name:  # back onto main, which only moves forward
+            git("update-ref", "refs/heads/main", upstream, main or "0" * 40)
+            git("symbolic-ref", "HEAD", "refs/heads/main")
+        count = git("rev-list", "--count", f"{head}..{upstream}")
+        text = f"{count} new change{'s' if count != '1' else ''} applied."
+        if raw("diff", "--quiet", head, upstream, "--", "rice/packages.txt").returncode:
+            missing = packages()
+            text += " The package list changed" + (f", install what is missing with: sudo pacman -S --needed {' '.join(missing)}" if missing else ", nothing is missing.")
+        return text
+
+
+def undo():
+    with lock():
+        previous = undo_target()
+        if not previous:
+            raise Problem("There is nothing to undo.")
+        if reason := undo_blocker():
+            raise Problem(reason)
+        r = raw("checkout", "--quiet", "--no-overwrite-ignore", "--detach", previous)
+        if r.returncode:
+            raise Problem("git did not go back: " + " ".join(os.fsdecode(r.stderr).split())[:300])
+        return (f"Back at {previous[:7]}, as before the update. The branch main keeps the newer version: "
+                "Update brings it back, or rice-git checkout main. Until then Save to GitHub waits.")
+
+
+def report(ok, title, text):
+    try:
+        STATE.mkdir(parents=True, exist_ok=True)
+        (STATE / "update.json").write_text(json.dumps({"ok": ok, "text": text, "time": time.strftime("%d.%m. %H:%M"), "at": time.time()}))
+    except OSError:
+        pass
+    print(json.dumps({"ok": ok, "text": text}), flush=True)
+    if shutil.which("notify-send"):
+        subprocess.run(["notify-send", "-a", "Rice", "-i", "system-software-update", title, text])
+
+
+def change(action, title, failed):
+    try:
+        if not GIT.is_dir():
+            raise Problem("The rice is not tracked with rice-git here.")
+        text = action()
+    except (Problem, OSError, subprocess.TimeoutExpired) as e:
+        report(False, failed, str(e) or "It did not work.")
+        return 1
+    # first the restart, the notifications belong to the shell
+    restart = CONFIG / "hypr/scripts/restart-shell"
+    if restart.exists():
+        try:
+            subprocess.run([str(restart)], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30)
+            time.sleep(float(os.environ.get("RICE_RESTART_WAIT", "2")))
+        except (OSError, subprocess.TimeoutExpired):
+            text += " The shell did not restart, press Super + Shift + R."
+    report(True, title, text)
+    return 0
+
+
+if __name__ == "__main__":
+    match sys.argv[1:]:
+        case ["check", *flags] if flags in ([], ["--daily"]):
+            print(json.dumps(check(bool(flags))))
+        case ["apply", *expected] if len(expected) <= 1:
+            sys.exit(change(lambda: apply(*expected), "Rice updated", "Rice not updated"))
+        case ["undo"]:
+            sys.exit(change(undo, "Update undone", "Not undone"))
+        case _:
+            sys.exit(__doc__)

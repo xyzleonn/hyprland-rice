@@ -1,0 +1,39 @@
+#!/usr/bin/env python3
+"""The files behind the notes window (quickshell/Notes.qml), one text file per note.
+
+notes list        every note as JSON, the last changed one first
+notes add TEXT    write a new one
+notes trash FILE  move one to the trash
+"""
+import json, subprocess, sys
+from datetime import datetime
+from pathlib import Path
+
+DIR = Path.home() / "Documents/Notes"
+
+
+def read(path):
+    """None for what the window could not save again without damage."""
+    try:
+        if path.name.startswith(".") or not path.is_file() or path.stat().st_size > 1_000_000:
+            return None
+        text = path.read_bytes().decode()
+        return None if "\0" in text else {"file": path.name, "text": text, "changed": path.stat().st_mtime * 1000}
+    except (OSError, UnicodeDecodeError):
+        return None
+
+
+match sys.argv[1:]:
+    case ["list"]:
+        DIR.mkdir(parents=True, exist_ok=True)
+        notes = [n for p in DIR.glob("*.txt") if (n := read(p))]
+        print(json.dumps(sorted(notes, key=lambda n: -n["changed"])))
+    case ["add", text] if text.strip():
+        DIR.mkdir(parents=True, exist_ok=True)
+        now = datetime.now()  # named like those of the window
+        with open(DIR / f"{now:%Y-%m-%d %H%M%S} {now.microsecond // 1000:03}.txt", "x") as f:
+            f.write(text.strip() + "\n")
+    case ["trash", name] if name not in ("", ".", "..") and "/" not in name:
+        sys.exit(subprocess.run(["gio", "trash", "--", str(DIR / name)]).returncode)
+    case _:
+        sys.exit(__doc__)

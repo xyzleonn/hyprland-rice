@@ -1,0 +1,86 @@
+{
+    "$schema": "https://github.com/fastfetch-cli/fastfetch/raw/master/doc/json_schema.json",
+    "logo": {
+        "type": "builtin",
+        "source": "CachyOS_small",
+        "padding": {
+            "top": 1,
+            "left": 2,
+            "right": 4
+        }
+    },
+    "display": {
+        "separator": "  ",
+        "color": {
+            "keys": "34"
+        }
+    },
+    "modules": [
+        "break",
+        {
+            "type": "os",
+            "key": "󰣇  System  ",
+            "keyColor": "34",
+            "format": "{name}"
+        },
+        {
+            "type": "kernel",
+            "key": "󰌽  Kernel  ",
+            "keyColor": "34",
+            "format": "{release}"
+        },
+        {
+            "type": "packages",
+            "key": "󰏖  Packages",
+            "keyColor": "34"
+        },
+        {
+            "type": "uptime",
+            "key": "󰅐  Uptime  ",
+            "keyColor": "34"
+        },
+        "break",
+        {
+            "type": "cpu",
+            "key": "󰻠  CPU     ",
+            "keyColor": "35",
+            "format": "{name}"
+        },
+        {
+            "type": "gpu",
+            "key": "󰢮  GPU     ",
+            "keyColor": "35",
+            "format": "{name}"
+        },
+        {
+            "type": "memory",
+            "key": "󰍛  RAM     ",
+            "keyColor": "35",
+            "format": "{used} / {total}"
+        },
+        {
+            "type": "disk",
+            "key": "󰋊  Disk    ",
+            "keyColor": "35",
+            "format": "{size-used} / {size-total}",
+            "folders": "/"
+        },
+        "break",
+        {
+            "type": "wm",
+            "key": "󰖲  WM      ",
+            "keyColor": "36"
+        },
+        {
+            "type": "media",
+            "key": "󰝚  Playing ",
+            "keyColor": "36",
+            "format": "{title} · {artist}"
+        },
+        "break",
+        {
+            "type": "colors",
+            "symbol": "circle"
+        }
+    ]
+}

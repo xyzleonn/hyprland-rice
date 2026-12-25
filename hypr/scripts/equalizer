@@ -1,0 +1,139 @@
+#!/usr/bin/env python3
+"""The filter behind the equalizer of the shell (quickshell/Equalizer.qml).
+
+equalizer DEVICE GAINS   filters this output until stdin ends. GAINS is a JSON list of ten numbers from
+                         -12 to 12 dB. Each further line on stdin is such a list and applies at once.
+
+WirePlumber puts the filter in front of the device by itself (filter.smart), so the device stays the default output.
+"""
+import cmath, ctypes, json, math, os, select, signal, subprocess, sys
+from pathlib import Path
+
+BANDS = [31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000]
+Q = 1.41  # one octave wide
+RATE = 48000
+
+
+def gains(text):
+    values = json.loads(text)
+    if not isinstance(values, list) or len(values) != len(BANDS):
+        raise ValueError("ten numbers are needed")
+    if not all(type(v) in (int, float) and -12 <= v <= 12 for v in values):
+        raise ValueError("a gain is a number from -12 to 12")
+    return [float(v) for v in values]
+
+
+def response(values, freq):
+    """dB of all bands together at this frequency, the same peaking filter as in PipeWire."""
+    z = cmath.exp(-2j * math.pi * freq / RATE)
+    total = 1
+    for f, gain in zip(BANDS, values):
+        w, a = 2 * math.pi * f / RATE, 10 ** (gain / 40)
+        alpha, c = math.sin(w) / (2 * Q), -2 * math.cos(w)
+        total *= (1 + alpha * a + c * z + (1 - alpha * a) * z * z) / (1 + alpha / a + c * z + (1 - alpha / a) * z * z)
+    return 20 * math.log10(abs(total))
+
+
+def level(values):
+    """Factor that takes the highest point of the curve back to 0 dB, so nothing clips."""
+    peak = max(response(values, 20 * 1000 ** (i / 200)) for i in range(201))
+    return 10 ** (-max(0, peak) / 20)
+
+
+def config(device, position, values):
+    nodes = [f'{{ type = builtin name = pre label = linear control = {{ "Mult" = {level(values):.5f} "Add" = 0.0 }} }}']
+    nodes += [f'{{ type = builtin name = band{i} label = bq_peaking control = {{ "Freq" = {f}.0 "Q" = {Q} "Gain" = {g} }} }}'
+              for i, (f, g) in enumerate(zip(BANDS, values))]
+    names = ["pre"] + [f"band{i}" for i in range(len(BANDS))]
+    links = [f'{{ output = "{a}:Out" input = "{b}:In" }}' for a, b in zip(names, names[1:])]
+    channels = [c for c in (position or "").strip("[] ").replace(",", " ").split() if c.isalnum()] or ["FL", "FR"]
+    newline = "\n        "
+    return f"""context.properties = {{ log.level = 1 }}
+context.spa-libs = {{
+    audio.convert.* = audioconvert/libspa-audioconvert
+    support.* = support/libspa-support
+}}
+context.modules = [
+    {{ name = libpipewire-module-rt flags = [ ifexists nofail ] }}
+    {{ name = libpipewire-module-protocol-native }}
+    {{ name = libpipewire-module-client-node }}
+    {{ name = libpipewire-module-adapter }}
+    {{ name = libpipewire-module-filter-chain args = {{
+        node.description = "Equalizer"
+        filter.graph = {{ nodes = [
+        {newline.join(nodes)}
+        ] links = [
+        {newline.join(links)}
+        ] }}
+        audio.channels = {len(channels)}
+        audio.position = [ {" ".join(channels)} ]
+        capture.props = {{
+            node.name = "rice_eq_in"
+            media.class = Audio/Sink
+            state.restore-props = false
+            filter.smart = true
+            filter.smart.name = "rice_eq"
+            filter.smart.target = {{ node.name = {json.dumps(device)} }}
+        }}
+        playback.props = {{
+            node.name = "rice_eq_out"
+            node.passive = true
+            state.restore-props = false
+        }}
+    }} }}
+]
+"""
+
+
+def nodes():
+    """{name: (id, props)} of everything PipeWire knows right now."""
+    out = subprocess.run(["pw-dump"], capture_output=True, text=True).stdout
+    try:
+        found = [(o["id"], (o.get("info") or {}).get("props") or {}) for o in json.loads(out)]
+    except ValueError:
+        return {}
+    return {p["node.name"]: (i, p) for i, p in found if "node.name" in p}
+
+
+def die_with_parent():
+    ctypes.CDLL(None).prctl(1, signal.SIGTERM)  # PR_SET_PDEATHSIG, also after kill -9
+
+
+def main(device, values):
+    conf = Path(os.environ.get("XDG_RUNTIME_DIR", "/tmp")) / "rice-equalizer.conf"
+    conf.write_text(config(device, nodes().get(device, (0, {}))[1].get("audio.position"), values))
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+    child = subprocess.Popen(["pipewire", "-c", str(conf)], stdin=subprocess.DEVNULL, preexec_fn=die_with_parent)
+    try:
+        node, waiting, rest = None, None, b""
+        while child.poll() is None:
+            if select.select([0], [], [], 0.1 if waiting else 0.5)[0]:
+                data = os.read(0, 65536)
+                if not data:
+                    return 0
+                *lines, rest = (rest + data).split(b"\n")
+                for line in lines:
+                    try:
+                        waiting = gains(line.decode())  # only the last one counts
+                    except ValueError as e:
+                        print(e, file=sys.stderr)
+            if waiting and node is None:
+                node = nodes().get("rice_eq_in", (None,))[0]
+            if waiting and node is not None:
+                params = f'"pre:Mult" {level(waiting):.5f} ' + " ".join(f'"band{i}:Gain" {g}' for i, g in enumerate(waiting))
+                subprocess.run(["pw-cli", "s", str(node), "Props", f"{{ params = [ {params} ] }}"], stdout=subprocess.DEVNULL)
+                waiting = None
+        return child.returncode or 1
+    finally:
+        child.terminate()
+        child.wait()
+
+
+if __name__ == "__main__":
+    if len(sys.argv) != 3:
+        sys.exit(__doc__)
+    try:
+        start = gains(sys.argv[2])
+    except ValueError as e:
+        sys.exit(str(e))
+    sys.exit(main(sys.argv[1], start))

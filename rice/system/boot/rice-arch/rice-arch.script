@@ -1,0 +1,88 @@
+# Black screen, a steaming bowl of rice, a thin bar shows the progress.
+Window.SetBackgroundTopColor(0, 0, 0);
+Window.SetBackgroundBottomColor(0, 0, 0);
+
+frames = 36;
+mode = Plymouth.GetMode();
+// smaller of both directions, so a portrait monitor works too
+unit = Window.GetHeight();
+if (Window.GetWidth() < unit) unit = Window.GetWidth();
+size = unit * 0.42;
+if (size < 260) size = 260;
+if (size > 620) size = 620;
+
+for (i = 0; i < frames; i++) {
+    raw = Image("frame-" + i + ".png");
+    picture[i] = raw.Scale(size * raw.GetWidth() / raw.GetHeight(), size);
+}
+cx = Window.GetX() + Window.GetWidth() / 2;
+cy = Window.GetY() + Window.GetHeight() / 2;
+bowl = Sprite(picture[0]);
+bowl.SetPosition(cx - picture[0].GetWidth() / 2, cy - picture[0].GetHeight() / 2 - size * 0.12, 10);
+
+bar_w = Math.Int(size * 0.6);
+bar_y = cy + size * 0.52;
+track = Sprite(Image("track.png").Scale(bar_w, 4));
+track.SetPosition(cx - bar_w / 2, bar_y, 10);
+bar_image = Image("bar.png");
+bar = Sprite();
+bar.SetPosition(cx - bar_w / 2, bar_y, 11);
+
+wanted = 0;
+shown = 0;
+tick = 0;
+
+fun set_bar(part) {
+    w = Math.Int(bar_w * part);
+    if (w < 1) w = 1;
+    bar.SetImage(bar_image.Scale(w, 4));
+}
+fun refresh() {
+    // 50 calls a second, one round takes about 1.5 seconds
+    tick++;
+    bowl.SetImage(picture[Math.Int(tick / 2) % frames]);
+    if (mode == "shutdown" || mode == "reboot") return;
+    shown += (wanted - shown) * 0.08;
+    set_bar(shown);
+}
+Plymouth.SetRefreshFunction(refresh);
+if (mode == "shutdown" || mode == "reboot") { track.SetOpacity(0); bar.SetOpacity(0); }
+
+fun progress(time, part) { if (part > wanted) wanted = part; }
+Plymouth.SetBootProgressFunction(progress);
+fun update(percent) { wanted = percent / 100; }
+Plymouth.SetSystemUpdateFunction(update);
+
+# Text: messages, and a password field in case the disk gets encrypted one day
+note = Sprite();
+fun message(text) {
+    image = Image.Text(text, 0.75, 0.75, 0.75);
+    note.SetImage(image);
+    note.SetPosition(cx - image.GetWidth() / 2, bar_y + 28, 12);
+}
+Plymouth.SetMessageFunction(message);
+fun hide_message(text) { note.SetImage(Image.Text("", 0, 0, 0)); }
+Plymouth.SetHideMessageFunction(hide_message);
+
+entry = Sprite(Image("entry.png"));
+entry.SetPosition(cx - 160, bar_y + 64, 12);
+entry.SetOpacity(0);
+dot = Image("dot.png");
+fun password(prompt, count) {
+    message(prompt);
+    entry.SetOpacity(1);
+    for (i = 0; i < 14; i++) {
+        if (!dots[i]) dots[i] = Sprite(dot);
+        dots[i].SetPosition(cx - 132 + i * 20, bar_y + 81, 13);
+        if (i < count) dots[i].SetOpacity(1); else dots[i].SetOpacity(0);
+    }
+}
+Plymouth.SetDisplayPasswordFunction(password);
+fun normal() {
+    entry.SetOpacity(0);
+    hide_message("");
+    for (i = 0; dots[i]; i++) dots[i].SetOpacity(0);
+}
+Plymouth.SetDisplayNormalFunction(normal);
+fun quit() { shown = 1; set_bar(1); }
+Plymouth.SetQuitFunction(quit);

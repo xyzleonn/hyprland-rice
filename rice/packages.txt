@@ -1,0 +1,70 @@
+# Compositor and session
+hyprland
+xdg-desktop-portal-hyprland
+xdg-desktop-portal-gtk
+hyprpolkitagent
+hyprshutdown
+hyprlock
+hypridle
+hyprsunset
+qt6-wayland
+# Interface: bar, panels, notifications, settings, login screen
+quickshell
+qt6-svg
+qt6-imageformats
+greetd
+greetd-agreety
+foot
+# Colors
+matugen
+adw-gtk-theme
+papirus-icon-theme
+# Files
+luciole
+gvfs
+file
+fd
+ripgrep
+# Screen recording and waiting updates
+wf-recorder
+gpu-screen-recorder
+ffmpeg
+pacman-contrib
+# Clipboard, screenshots, text recognition
+grim
+slurp
+satty
+wl-clipboard
+cliphist
+tesseract
+tesseract-data-eng
+# Bluetooth
+bluez
+bluez-utils
+# Tools
+xdg-utils
+jq
+curl
+python
+python-dateutil
+librsvg
+libnotify
+# Audio (preselected in the CachyOS installer)
+pipewire-pulse
+wireplumber
+# Apps and fonts (preselected in the CachyOS installer)
+fastfetch
+imagemagick
+cachyos-wallpapers
+firefox
+noto-fonts
+noto-fonts-emoji
+ttf-jetbrains-mono-nerd
+inter-font
+ttf-fantasque-nerd
+# Frame generation (Super + G): lsfg-vk itself needs Lossless Scaling from Steam
+lsfg-vk
+mangohud
+lib32-mangohud
+# GitHub heatmap in the dashboard, sign in with: gh auth login
+github-cli

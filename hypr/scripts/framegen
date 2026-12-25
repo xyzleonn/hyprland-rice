@@ -1,0 +1,278 @@
+#!/usr/bin/env python3
+"""lsfg-vk and the MangoHud overlay for the shell (quickshell/FrameGen.qml).
+
+framegen status [CLASS...]         profiles, overlay and the running game as JSON; the classes are windows of games
+framegen set PROFILE KEY VALUE     KEY: multiplier, flow, performance, on
+framegen assign PROFILE PROGRAM    moves a program to this profile
+framegen overlay true|false        FPS in the game
+"""
+import json, os, re, shutil, subprocess, sys, tempfile, tomllib
+from pathlib import Path
+
+CONF = Path.home() / ".config/lsfg-vk/conf.toml"
+MANGO = Path.home() / ".config/MangoHud/MangoHud.conf"
+# programs of the profiles that are switched off: {profile: [program]}
+STATE = Path.home() / ".local/state/rice/framegen.json"
+MANGO_START = "legacy_layout=0\nfps\nframetime\nposition=top-left\nfont_size=18\nbackground_alpha=0.3\n"
+
+
+class Problem(Exception):
+    pass
+
+
+def load():
+    try:
+        conf = tomllib.loads(CONF.read_text())
+    except FileNotFoundError:
+        raise Problem("lsfg-vk has no config yet. Open lsfg-vk-ui once.")
+    except (OSError, ValueError) as e:
+        raise Problem(f"Cannot read the lsfg-vk config: {str(e).splitlines()[0]}")
+    profiles = conf.get("profile", [])
+    if not isinstance(profiles, list) or not all(isinstance(p, dict) and isinstance(p.get("name"), str) for p in profiles):
+        raise Problem("The lsfg-vk config has profiles without a name.")
+    return conf
+
+
+def load_state():
+    try:
+        state = json.loads(STATE.read_text())
+        return {k: [str(x) for x in v] for k, v in state.items() if isinstance(v, list)}
+    except (OSError, ValueError, AttributeError):
+        return {}
+
+
+def names(conf):
+    """One name per profile, in order. A second profile of the same name gets a number."""
+    own = [p["name"] for p in conf.get("profile", [])]
+    out = []
+    for name in own:
+        label, n = name, 2
+        while label in out or (label != name and label in own):
+            label, n = f"{name} ({n})", n + 1
+        out.append(label)
+    return out
+
+
+def switched_off(conf):
+    """The stored programs. A profile renamed meanwhile gets its own back if it can only be that one."""
+    state, known = load_state(), names(conf)
+    lost = [k for k in state if k not in known]
+    empty = [n for n, p in zip(known, conf.get("profile", [])) if n not in state and not programs(p)]
+    if len(lost) == 1 and len(empty) == 1:
+        state[empty[0]] = state.pop(lost[0])
+    return state
+
+
+def value(v):
+    if isinstance(v, bool):
+        return "true" if v else "false"
+    if isinstance(v, str):
+        return json.dumps(v, ensure_ascii=False)
+    if isinstance(v, (int, float)):
+        return repr(v)
+    if isinstance(v, list):
+        return "[" + ", ".join(value(x) for x in v) + "]"
+    raise Problem("The lsfg-vk config holds something this menu cannot save.")
+
+
+def dump(conf):
+    def lines(table):
+        return [f"{k if re.fullmatch(r'[\w-]+', k, re.A) else value(k)} = {value(v)}" for k, v in table.items()]
+
+    def nested(v):
+        return isinstance(v, dict) or (isinstance(v, list) and v and all(isinstance(x, dict) for x in v))
+    out = lines({k: v for k, v in conf.items() if not nested(v)})
+    for k, v in conf.items():
+        if isinstance(v, dict):
+            out += ["", f"[{k}]", *lines(v)]
+        elif nested(v):
+            for table in v:
+                out += ["", f"[[{k}]]", *lines(table)]
+    return "\n".join(out) + "\n"
+
+
+def replace(path, text, check=lambda file: None):
+    """Swaps the file in one step, so nobody reads half of it."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path = path.resolve()
+    fd, name = tempfile.mkstemp(dir=path.parent, prefix=".framegen-")
+    try:
+        with os.fdopen(fd, "w") as f:
+            f.write(text)
+        os.chmod(name, path.stat().st_mode & 0o777 if path.exists() else 0o644)
+        check(name)
+        os.replace(name, path)
+    finally:
+        Path(name).unlink(missing_ok=True)
+
+
+def save(conf, state):
+    def check(file):
+        r = subprocess.run(["lsfg-vk-cli", "validate", "-c", file], capture_output=True, text=True)
+        if r.returncode:
+            raise Problem("lsfg-vk refuses this: " + " ".join((r.stdout + r.stderr).split())[-200:])
+        backup = CONF.with_name(CONF.name + ".bak")
+        if not backup.exists():
+            backup.write_bytes(CONF.read_bytes())
+        if state != load_state():
+            replace(STATE, json.dumps(state, ensure_ascii=False))
+    replace(CONF, dump(conf), check)
+
+
+def programs(profile):
+    active = profile.get("active_in", [])
+    return [active] if isinstance(active, str) else list(active)
+
+
+def find(conf, name):
+    for label, p in zip(names(conf), conf.get("profile", [])):
+        if label == name:
+            return p
+    raise Problem(f"There is no profile {name}.")
+
+
+def boolean(text):
+    if text not in ("true", "false"):
+        raise Problem(f"{text} is not true or false.")
+    return text == "true"
+
+
+def number(text, kind, low, high):
+    try:
+        n = kind(text)
+    except ValueError:
+        n = None
+    if n is None or not low <= n <= high:
+        raise Problem(f"{text} is outside of {low} to {high}.")
+    return n
+
+
+def change(name, key, text):
+    conf = load()
+    state = switched_off(conf)
+    profile = find(conf, name)
+    match key:
+        case "multiplier":
+            profile["multiplier"] = number(text, int, 2, 20)
+        case "flow":
+            profile["flow_scale"] = number(text, float, 0.25, 1.0)
+        case "performance":
+            profile["performance_mode"] = boolean(text)
+        case "on":
+            known = list(dict.fromkeys(state.get(name, []) + programs(profile)))
+            if boolean(text):
+                if not known:
+                    raise Problem("Assign a game to this profile first.")
+                profile["active_in"] = known
+                state.pop(name, None)
+            else:
+                profile["active_in"] = []
+                if known:
+                    state[name] = known
+        case _:
+            raise Problem(f"Unknown setting {key}.")
+    save(conf, state)
+
+
+def assign(name, program_name):
+    conf = load()
+    state = switched_off(conf)
+    target = find(conf, name)
+    for p in conf["profile"]:
+        if p is not target and program_name in programs(p):
+            p["active_in"] = [x for x in programs(p) if x != program_name]
+    state = {k: v if k == name else [x for x in v if x != program_name] for k, v in state.items()}
+    # a profile that is off stays off
+    off = name in state and not programs(target)
+    known = state[name] if off else programs(target)
+    if program_name not in known:
+        known = known + [program_name]
+    if off:
+        state[name] = known
+    else:
+        target["active_in"] = known
+    save(conf, state)
+
+
+def program(argv, exe):
+    """The name lsfg-vk knows a program by. Under Proton that is the .exe, not the loader.
+    exe is the link in /proc. It is only read without an .exe, as games with anti-cheat can deny it."""
+    for arg in argv:
+        if arg.lower().endswith(".exe"):
+            return re.split(r"[\\/]", arg)[-1]
+    return Path(os.readlink(exe)).name
+
+
+def running(classes):
+    if not classes:
+        return None
+    try:
+        clients = json.loads(subprocess.run(["hyprctl", "clients", "-j"], capture_output=True, text=True).stdout)
+        clients = [c for c in clients if c["class"] in classes]
+        clients.sort(key=lambda c: c["focusHistoryID"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    for c in clients:
+        proc = Path("/proc") / str(c["pid"])
+        try:
+            argv = (proc / "cmdline").read_bytes().decode(errors="replace").split("\0")
+            return program(argv, proc / "exe")
+        except OSError:
+            continue
+    return None
+
+
+def overlay():
+    """None without MangoHud."""
+    if not shutil.which("mangohud"):
+        return None
+    try:
+        return not any(re.match(r"\s*no_display\s*(=\s*1\s*)?$", line.split("#")[0]) for line in MANGO.read_text().splitlines())
+    except OSError:
+        return False
+
+
+def set_overlay(on):
+    first = not MANGO.exists()
+    lines = (MANGO.read_text() if MANGO.exists() else MANGO_START).splitlines()
+    lines = [x for x in lines if not re.match(r"\s*no_display\b", x)]
+    replace(MANGO, "\n".join(lines + ([] if on else ["no_display"])) + "\n")
+    if first:  # hyprland.lua loads MangoHud into games once this file is there
+        subprocess.run(["hyprctl", "reload"], stdout=subprocess.DEVNULL)
+
+
+def status(classes):
+    out = {"error": None, "profiles": [], "game": None, "overlay": overlay()}
+    name = running(classes)
+    try:
+        conf = load()
+        state = switched_off(conf)
+        out["profiles"] = [{"name": label, "on": bool(programs(p)), "multiplier": p.get("multiplier", 2), "flow": p.get("flow_scale", 1.0),
+                            "performance": p.get("performance_mode", False), "programs": programs(p) or state.get(label, [])}
+                           for label, p in zip(names(conf), conf.get("profile", []))]
+    except Problem as e:
+        out["error"] = str(e)
+    if name:
+        out["game"] = {"name": name, "profile": next((p["name"] for p in out["profiles"] if p["on"] and name in p["programs"]), None)}
+    print(json.dumps(out, ensure_ascii=False))
+
+
+def main(args):
+    match args:
+        case ["status", *classes]:
+            status(classes)
+        case ["set", name, key, text]:
+            change(name, key, text)
+        case ["assign", name, program_name] if program_name:
+            assign(name, program_name)
+        case ["overlay", text]:
+            set_overlay(boolean(text))
+        case _:
+            sys.exit(__doc__)
+
+
+if __name__ == "__main__":
+    try:
+        main(sys.argv[1:])
+    except (Problem, OSError) as e:
+        sys.exit(" ".join(str(e).split()))

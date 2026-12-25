@@ -1,0 +1,96 @@
+#!/usr/bin/env python3
+"""Folder icons in the Papirus color closest to the wallpaper color.
+
+Papirus is blue by default. This makes a small icon theme of links in the home folder that
+only replaces the folders, everything else still comes from Papirus. No root needed.
+"""
+import json
+import math
+import os
+import shutil
+import subprocess
+from pathlib import Path
+
+HOME = Path.home()
+PAPIRUS = Path(os.environ.get("RICE_ICONS_DIR", "/usr/share/icons"))
+THEME = HOME / ".local/share/icons/Rice"
+SIZES = (22, 24, 32, 42, 48, 64, 84, 96, 128)
+# the main color of each folder icon
+COLORS = {"blue": "#5294e2", "bluegrey": "#607d8b", "brown": "#ae8e6c", "carmine": "#a30002", "cyan": "#00bcd4",
+    "darkcyan": "#45abb7", "deeporange": "#eb6637", "green": "#87b158", "grey": "#8e8e8e", "indigo": "#5c6bc0",
+    "magenta": "#ca71df", "orange": "#ee923a", "pink": "#f06292", "red": "#e25252", "teal": "#16a085",
+    "violet": "#7e57c2", "yellow": "#f9bd30"}
+
+
+def oklch(color):
+    r, g, b = (int(color[i:i + 2], 16) / 255 for i in (1, 3, 5))
+    r, g, b = (c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4 for c in (r, g, b))
+    l = (0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b) ** (1 / 3)
+    m = (0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b) ** (1 / 3)
+    s = (0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b) ** (1 / 3)
+    a = 1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * s
+    b = 0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * s
+    return 0.2104542553 * l + 0.7936177850 * m - 0.0040720468 * s, math.hypot(a, b), math.degrees(math.atan2(b, a))
+
+
+def closest(color):
+    light, chroma, hue = oklch(color)
+    if chroma < 0.03:
+        return "grey"
+
+    # The hue decides. Wallpaper colors are pale, so lightness only settles a draw.
+    def distance(name):
+        l, c, h = oklch(COLORS[name])
+        return abs((h - hue + 180) % 360 - 180) / 180 + 0.2 * abs(l - light) + (1 if c < 0.075 else 0)
+    return min(COLORS, key=distance)
+
+
+def build(color, base):
+    new = THEME.with_name("Rice.new")
+    shutil.rmtree(new, ignore_errors=True)
+    dirs = []
+    for size in SIZES:
+        source = PAPIRUS / base / f"{size}x{size}/places"
+        if not source.is_dir():
+            continue
+        target = new / f"{size}x{size}/places"
+        target.mkdir(parents=True)
+        dirs.append((f"{size}x{size}/places", size))
+        # folder-music.svg is a link to folder-blue-music.svg, ours goes to the other color
+        for icon in source.iterdir():
+            if icon.is_symlink() and "-blue" in (to := icon.resolve().name):
+                other = source / to.replace("-blue", f"-{color}", 1)
+                if other.exists():
+                    (target / icon.name).symlink_to(other)
+    lines = ["[Icon Theme]", "Name=Rice", "Comment=Papirus with folders in the wallpaper color", f"Inherits={base},hicolor",
+        f"Directories={','.join(d for d, _ in dirs)}"]
+    for d, size in dirs:
+        lines += ["", f"[{d}]", "Context=Places", f"Size={size}", "Type=Fixed"]
+    (new / "index.theme").write_text("\n".join(lines) + "\n")
+    shutil.rmtree(THEME, ignore_errors=True)
+    new.rename(THEME)
+
+
+def read(path):
+    try:
+        return json.loads(path.read_text())
+    except (OSError, ValueError):
+        return {}
+
+
+def main():
+    color = closest(read(HOME / ".local/state/rice/colors.json").get("primary", "#5294e2"))
+    base = "Papirus-Dark" if read(HOME / ".config/rice/settings.json").get("dark", True) else "Papirus-Light"
+    if not (PAPIRUS / base).is_dir():
+        return
+    THEME.parent.mkdir(parents=True, exist_ok=True)
+    build(color, base)
+    print(color)
+    if os.environ.get("WAYLAND_DISPLAY"):
+        # switching once makes open apps read the new icons
+        for name in (base, "Rice"):
+            subprocess.run(["gsettings", "set", "org.gnome.desktop.interface", "icon-theme", name], check=False)
+
+
+if __name__ == "__main__":
+    main()

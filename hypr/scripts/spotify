@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+# Starts Spotify with the wallpaper colors. An update of Spotify removes them, so they are put
+# back here before it opens. Without spicetify, or if it fails, Spotify starts as usual.
+set -u
+apps=${RICE_SPOTIFY:-$HOME/.local/share/spotify-launcher/install/usr/share/spotify}
+prefs=${RICE_SPOTIFY_PREFS:-$HOME/.config/spotify/prefs}
+if command -v spicetify >/dev/null && ! pgrep -x spotify >/dev/null; then
+    spotify-launcher --no-exec # updates first
+    if [[ -f $prefs && -f $HOME/.config/spicetify/Themes/Rice/color.ini ]]; then
+        {
+            spicetify config spotify_path "$apps" prefs_path "$prefs" current_theme Rice color_scheme rice check_spicetify_update 0
+            # xpui.spa is only there while Spotify is untouched
+            if [[ -f $apps/Apps/xpui.spa ]]; then spicetify -n clear; spicetify -n backup apply; else spicetify -n apply; fi
+        } > "${XDG_RUNTIME_DIR:-/tmp}/rice-spicetify.log" 2>&1 ||
+            notify-send -a Spotify "Colors not applied" "Details: \$XDG_RUNTIME_DIR/rice-spicetify.log"
+    fi
+    exec spotify-launcher --skip-update "$@"
+fi
+exec spotify-launcher "$@"

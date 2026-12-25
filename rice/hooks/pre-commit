@@ -1,0 +1,4 @@
+#!/bin/sh
+# git sets variables for the outer repository that the tests must not see
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
+exec "$HOME/.config/rice/test"

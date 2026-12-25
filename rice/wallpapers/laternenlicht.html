@@ -1,0 +1,41 @@
+<!doctype html><meta charset="utf-8">
+<!-- Draws laternenlicht.jpg and, opened with ?tall, laternenlicht-tall.jpg for an upright monitor. Everything is drawn from scratch.
+     chromium --headless --force-device-scale-factor=1.3333333 --window-size=1920,1080 --screenshot=wide.png file:///PATH/laternenlicht.html
+     chromium --headless --window-size=1080,1920 --screenshot=tall.png 'file:///PATH/laternenlicht.html?tall' -->
+<style>body{margin:0;background:#000}svg{display:block}</style><body><script>
+let sd=7;const R=()=>(sd=(sd*16807)%2147483647)/2147483647,r=(a,b)=>a+R()*(b-a);const M=(n,f)=>Array.from({length:n},(_,i)=>f(i)).join("");
+const tall=location.search==="?tall";
+const show=s=>document.body.insertAdjacentHTML("beforeend",tall?`<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="1920" viewBox="650 -840 1080 1920">${s}</svg>`:`<svg xmlns="http://www.w3.org/2000/svg" width="1920" height="1080" viewBox="0 0 1920 1080">${s}</svg>`);
+const wave=(y,a,w,p,st=20)=>{let d="M0 1080";for(let x=0;x<=1920;x+=st)d+=` L${x} ${(y-a*Math.sin(x/w+p)-a*.4*Math.sin(x/w*2.3+p*2)).toFixed(1)}`;return d+" L1920 1080Z"};
+// 5 lantern hall
+const arch=(x,y,w,h,c,sw)=>`<path d="M${x-w} ${y}V${y-h*.55}Q${x-w} ${y-h*.85} ${x} ${y-h}Q${x+w} ${y-h*.85} ${x+w} ${y-h*.55}V${y}" fill="none" stroke="${c}" stroke-width="${sw}"/><path d="M${x} ${y-h}V${y}M${x-w} ${y-h*.52}Q${x-w*.5} ${y-h*.72} ${x} ${y-h*.5}Q${x+w*.5} ${y-h*.72} ${x+w} ${y-h*.52}" fill="none" stroke="${c}" stroke-width="${sw*.4}"/><circle cx="${x}" cy="${y-h*.72}" r="${w*.2}" fill="none" stroke="${c}" stroke-width="${sw*.4}"/>`;
+const vine=(x,l,c,s=1)=>`<path d="M${x} -10Q${x+r(-26,26)} ${l*.5} ${x+r(-12,12)} ${l}" stroke="${c}" stroke-width="${3*s}" fill="none"/>`+M(Math.floor(l/18),i=>`<ellipse cx="${x+r(-9,9)}" cy="${i*18+r(0,9)}" rx="${r(5,11)*s}" ry="${r(3,5)*s}" transform="rotate(${r(-50,50)} ${x} ${i*18})" fill="${c}"/>`);
+const fern=(x,y,s,c)=>M(9,k=>{const a=(-160+k*17.5)*Math.PI/180,L=s*r(.75,1.1);return M(15,i=>{const t=i/15,px=x+Math.cos(a)*L*t,py=y+Math.sin(a)*L*t+t*t*s*.42,q=(1-t)*s*.17+2;return `<ellipse cx="${px}" cy="${py}" rx="${q}" ry="${q*.24}" transform="rotate(${a*57+58} ${px} ${py})" fill="${c}"/><ellipse cx="${px}" cy="${py}" rx="${q}" ry="${q*.24}" transform="rotate(${a*57-58} ${px} ${py})" fill="${c}"/>`})});
+show(`<defs><radialGradient id="bg" cx=".62" cy=".56" r=".75"><stop stop-color="#7fd0e0"/><stop offset=".16" stop-color="#3f93b4"/><stop offset=".42" stop-color="#1b4f77"/><stop offset=".72" stop-color="#0c2443"/><stop offset="1" stop-color="#050d1c"/></radialGradient>
+<radialGradient id="lg"><stop stop-color="#fff6d8"/><stop offset=".1" stop-color="#ffe3a0" stop-opacity=".75"/><stop offset=".45" stop-color="#f3b765" stop-opacity=".2"/><stop offset="1" stop-color="#f3b765" stop-opacity="0"/></radialGradient>
+<radialGradient id="v" cx=".6" cy=".55" r=".72"><stop offset=".45" stop-color="#030812" stop-opacity="0"/><stop offset="1" stop-color="#030812" stop-opacity=".92"/></radialGradient>
+<filter id="b2"><feGaussianBlur stdDeviation="2"/></filter><filter id="b6"><feGaussianBlur stdDeviation="6"/></filter><filter id="b30" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="34"/></filter>
+<filter id="br" x="-5%" y="-5%" width="110%" height="110%"><feTurbulence type="fractalNoise" baseFrequency=".03" numOctaves="3"/><feDisplacementMap in="SourceGraphic" scale="9"/></filter>
+<filter id="gr"><feTurbulence type="fractalNoise" baseFrequency=".9" numOctaves="2"/><feColorMatrix values="0 0 0 0 1 0 0 0 0 1 0 0 0 0 1 0 0 0 .14 -.04"/></filter></defs>
+${tall?`<rect x="650" y="-840" width="1080" height="1920" fill="url(#bg)"/>`:`<rect width="1920" height="1080" fill="url(#bg)"/>`}
+<g filter="url(#b6)" opacity=".55">${M(9,i=>arch(100+i*220,900,96,(tall?1180:640)+((i*37)%5)*22,"#174a6e",16))}</g>
+<ellipse cx="1190" cy="720" rx="760" ry="90" fill="#8fd8e6" opacity=".22" filter="url(#b30)"/>
+<g filter="url(#b2)" opacity=".9">${arch(560,930,170,760,"#0f3658",24)}${arch(1190,930,tall?300:240,tall?1580:900,"#0f3658",30)}${arch(tall?1800:1740,930,170,tall?1300:760,"#0f3658",24)}${tall?arch(580,930,170,1300,"#0f3658",24):""}</g>
+<ellipse cx="900" cy="850" rx="900" ry="60" fill="#6fc3d8" opacity=".25" filter="url(#b30)"/>
+<g filter="url(#br)">
+<path d="M0 930Q300 896 620 918T1200 900T1920 926V1080H0Z" fill="#071a30"/><path d="M0 930Q300 896 620 918T1200 900T1920 926" fill="none" stroke="#4f9fb8" stroke-width="3" opacity=".6"/>
+${tall?`<path d="M600 -900H1800V-700Q1500 -640 1360 -720T1000 -690T600 -560Z" fill="#050f1f"/><path d="M600 -900H700Q770 -300 690 200T720 930H600Z" fill="#050f1f"/><path d="M1800 -900H1690Q1620 -300 1700 300T1660 930H1800Z" fill="#050f1f"/>`:`<path d="M0 0H1920V40Q1600 130 1400 60T900 74T420 96T0 190Z" fill="#050f1f"/><path d="M0 0H190Q250 300 150 560T170 930H0Z" fill="#050f1f"/><path d="M1920 0H1810Q1770 320 1850 560T1800 930H1920Z" fill="#050f1f"/>`}</g>
+${tall?`<g transform="translate(0 -760)">${[[760,330],[850,190],[960,130],[1080,170],[1340,120],[1470,240],[1560,380],[1630,260]].map(([x,l])=>vine(x,l,"#081c33",1.2)).join("")}</g>`:[[250,260],[330,170],[470,120],[700,150],[880,110],[1450,190],[1560,120],[1690,240],[1780,330]].map(([x,l])=>vine(x,l,"#081c33",1.2)).join("")}
+<g stroke="#061425" fill="none" stroke-width="13" stroke-linecap="round"><path d="M1455 912V520Q1455 440 1385 440Q1330 440 1332 486" /><path d="M1455 600Q1500 590 1502 552Q1500 524 1476 530M1385 440Q1386 404 1414 402" stroke-width="7"/><path d="M1425 912H1485" stroke-width="22"/></g>
+<circle cx="1332" cy="560" r="330" fill="url(#lg)"/>
+<g transform="translate(1332 546)"><path d="M-6-60H6V-44H-6ZM-34-30L0-56L34-30ZM-28 40H28L20 54H-20Z" fill="#061425"/><path d="M-28-30H28L24 40H-24Z" fill="#ffe9b0"/><path d="M-10-30V40M10-30V40M-28-30L-24 40M28-30L24 40" stroke="#061425" stroke-width="5"/></g>
+<ellipse cx="1190" cy="912" rx="330" ry="26" fill="#f6c47a" opacity=".32" filter="url(#b6)"/>
+<g stroke="#050f1d" fill="none" stroke-width="13" stroke-linecap="round"><path d="M985 836H1275" stroke-width="18"/><path d="M1010 836Q1000 890 972 912M1250 836Q1260 890 1288 912"/><path d="M990 830V730Q1130 676 1270 730V830" stroke-width="10"/><path d="M1040 826V722M1090 826V708M1170 826V708M1220 826V722" stroke-width="5"/><circle cx="1130" cy="764" r="28" stroke-width="7"/></g>
+<g transform="translate(1168 826)"><path d="M-44 6Q-52 -62 -16 -84H18Q50 -58 44 6Z" fill="#16233c"/><path d="M-30 -70Q0 -46 32 -70Q40 -54 28 -48Q0 -34 -28 -48Q-40 -56 -30 -70Z" fill="#c8353f"/><path d="M-26 -52Q-74 -40 -84 4Q-60 -10 -46 -4Q-40 -28 -12 -46Z" fill="#c8353f"/>
+<path d="M-14 -138Q-34 -176 -62 -178M14 -138Q34 -176 62 -178" stroke="#eef3ee" stroke-width="6" fill="none" stroke-linecap="round"/><ellipse cx="-64" cy="-178" rx="11" ry="7" fill="#eef3ee"/><ellipse cx="64" cy="-178" rx="11" ry="7" fill="#eef3ee"/>
+<path d="M-46 -106Q-46 -148 0 -148T46 -106Q44 -68 0 -66T-46 -106Z" fill="#f3f6f0"/><ellipse cx="-18" cy="-102" rx="10" ry="15" fill="#081120"/><ellipse cx="20" cy="-102" rx="10" ry="15" fill="#081120"/><path d="M-16 6V22M16 6V22" stroke="#0a1526" stroke-width="10" stroke-linecap="round"/></g>
+${M(tall?110:90,()=>{const x=tall?r(720,1680):r(200,1800),y=r(tall?-620:120,900),q=r(1,3.6);return `<circle cx="${x}" cy="${y}" r="${q*3}" fill="#ffe6a6" opacity=".12"/><circle cx="${x}" cy="${y}" r="${q}" fill="#fff0c4" opacity="${r(.3,.95)}"/>`})}
+${tall?`<rect x="650" y="-840" width="1080" height="1920" fill="url(#v)"/>`:`<rect width="1920" height="1080" fill="url(#v)"/>`}
+<g filter="url(#b2)">${[[60,1090,260],[330,1110,200],[560,1120,150],[1500,1120,170],[1700,1110,240],[1890,1080,270],[1010,1130,120],...(tall?[[690,1090,250],[1300,1110,170]]:[])].map(([x,y,s])=>fern(x,y,s,"#030a15")).join("")}</g>
+${tall?`<rect x="650" y="-840" width="1080" height="1920" filter="url(#gr)"/>`:`<rect width="1920" height="1080" filter="url(#gr)"/>`}`);
+</script>

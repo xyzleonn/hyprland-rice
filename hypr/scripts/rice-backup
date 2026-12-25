@@ -1,0 +1,100 @@
+#!/usr/bin/env python3
+"""Saves the rice to GitHub (Settings > System, and the launcher).
+
+rice-backup status   as JSON: { changed: [files], new: count, ahead: count, problem }
+rice-backup save     commits the changed files that are already tracked and pushes them
+
+The settings come along as rice/backup/settings.json, without what belongs to this computer, the city and texts to copy,
+and only when the GitHub repository is private.
+"""
+import json, os, re, shutil, subprocess, sys
+from datetime import datetime
+from pathlib import Path
+
+HOME = Path.home()
+CONFIG = HOME / ".config"
+GIT = HOME / ".local/share/rice.git"
+COPY = CONFIG / "rice/backup/settings.json"
+
+
+def git(*args, check=False):
+    r = subprocess.run(["git", f"--git-dir={GIT}", f"--work-tree={CONFIG}", *args], cwd=CONFIG, capture_output=True, text=True, timeout=300,
+                       env=os.environ | {"GIT_TERMINAL_PROMPT": "0"}, stdin=subprocess.DEVNULL)
+    if check and r.returncode:
+        raise Problem((r.stderr or r.stdout).strip().splitlines()[-1])
+    return r.stdout.strip()
+
+
+class Problem(Exception):
+    pass
+
+
+def branch():
+    name = git("symbolic-ref", "--short", "-q", "HEAD")
+    if not name:
+        raise Problem("You are trying out a version (rice-git checkout main goes back). Nothing is saved from there.")
+    return name
+
+
+def private():
+    """True only when GitHub says so."""
+    m = re.search(r"github\.com[:/]([\w.-]+/[\w.-]+?)(?:\.git)?$", git("remote", "get-url", "origin"))
+    if not m or not shutil.which("gh"):
+        return False
+    r = subprocess.run(["gh", "api", "repos/" + m[1], "--jq", ".private"], capture_output=True, text=True, timeout=30)
+    return r.stdout.strip() == "true"
+
+
+def settings():
+    """settings.json without what stays on this computer"""
+    s = json.loads((CONFIG / "rice/settings.json").read_text())
+    for key in ("monitors", "primary", "placeName", "placeLat", "placeLon", "launchPins"):
+        s.pop(key, None)
+    if "launchKeys" in s:  # a text to copy can be anything, an address is meant to be used
+        s["launchKeys"] = [k for k in s["launchKeys"] if str(k.get("text", "")).startswith("http")]
+    return json.dumps(s, indent=4, sort_keys=True) + "\n"
+
+
+def status():
+    out = {"changed": [], "new": 0, "ahead": 0, "problem": ""}
+    if not GIT.is_dir():
+        return out | {"problem": "The rice is not tracked with rice-git here."}
+    try:
+        name = branch()
+        out["changed"] = git("diff", "--name-only", "HEAD", check=True).splitlines()
+        out["new"] = len(git("ls-files", "--others", "--exclude-standard", "--", "quickshell", "hypr", "rice/themes", "rice/docs").splitlines())
+        out["ahead"] = int(git("rev-list", "--count", f"origin/{name}..HEAD") or 0)
+    except Problem as e:
+        out["problem"] = str(e)
+    return out
+
+
+def save():
+    name = branch()
+    note = ""
+    if (CONFIG / "rice/settings.json").exists():
+        if private():
+            COPY.parent.mkdir(parents=True, exist_ok=True)
+            COPY.write_text(settings())
+            git("add", "-f", "--", str(COPY), check=True)
+        else:
+            note = " Without the settings: GitHub does not say that the repository is private."
+    git("add", "--update", check=True)
+    if git("diff", "--cached", "--name-only"):
+        git("commit", "-m", f"State of {datetime.now():%Y-%m-%d %H:%M}", check=True)
+    git("push", "origin", name, check=True)
+    return "Saved to GitHub." + note
+
+
+if __name__ == "__main__":
+    match sys.argv[1:]:
+        case ["status"]:
+            print(json.dumps(status()))
+        case ["save"]:
+            try:
+                ok, text = True, save()
+            except (Problem, OSError, ValueError, subprocess.TimeoutExpired) as e:
+                ok, text = False, str(e) or "It did not work."
+            print(json.dumps({"ok": ok, "text": text}))
+        case _:
+            sys.exit(__doc__)

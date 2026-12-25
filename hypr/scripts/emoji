@@ -1,0 +1,28 @@
+#!/usr/bin/env python3
+"""Emoji and symbols for the launcher as JSON: [{ text, name, words }]. The names come with Python."""
+import json, unicodedata
+
+FIRST = "😂 ❤ 👍 😊 😭 🙏 🔥 🎉 🤔 😅 😍 💀 ✅ ✨ 👀 🙈 😎 🥲 🤣 👋".split()
+# what people type, but the official name does not say
+MORE = {"😂": "laugh lol lachen", "🤣": "laugh rofl", "❤": "love herz liebe", "👍": "like yes ok thumb daumen hoch", "👎": "dislike no thumb down", "😊": "happy", "😭": "cry sad weinen",
+        "😢": "sad", "🙏": "thanks please pray danke bitte", "🔥": "hot lit feuer", "🎉": "party congratulations feier", "🤔": "hmm think", "💀": "dead", "✅": "done ok yes", "❌": "no wrong",
+        "👋": "hi hello bye winken", "😎": "cool", "🙄": "eye roll", "🤷": "whatever", "🤦": "facepalm", "👀": "look", "🥲": "happy sad", "🥰": "love", "😡": "angry", "🚀": "launch",
+        "💯": "100", "🎄": "xmas weihnachten", "🐱": "kitty katze", "🐈": "kitty", "💩": "poop", "🙈": "shy", "😅": "sweat nervous", "💪": "strong", "🤝": "deal", "🎂": "birthday geburtstag kuchen"}
+NAMES = {"❤": "red heart", "👍": "thumbs up", "🙏": "folded hands"}
+# older signs that only turn into a picture with U+FE0F behind them
+OLD = set("☀☁☂☃☄☎☑☔☕☘☝☠☢☣☦☪☮☯☸☹☺♀♂♠♣♥♦♨♻♾♿⚒⚓⚔⚕⚖⚗⚙⚛⚜⚠⚡⚧⚪⚫⚰⚱⚽⚾⛄⛅⛈⛎⛏⛑⛓⛔⛩⛪⛰⛱⛲⛳⛴⛵⛷⛸⛹⛺⛽✂✅✈✉✊✋✌✍✏✒✔✖✝✡✨✳✴❄❇❌❎❓❗❣❤➕➖➗➡⭐⭕⌚⌛⏰⏱⏳⌨"
+          ) | {chr(c) for c in range(0x2648, 0x2654)}
+FLAGS = dict(p.split(":") for p in "DE:Germany AT:Austria CH:Switzerland EU:Europe FR:France IT:Italy ES:Spain PT:Portugal NL:Netherlands BE:Belgium DK:Denmark SE:Sweden NO:Norway FI:Finland PL:Poland CZ:Czechia GR:Greece TR:Turkey UA:Ukraine GB:Britain IE:Ireland US:USA CA:Canada BR:Brazil JP:Japan KR:Korea CN:China IN:India AU:Australia".split())
+SYMBOLS = "äöüÄÖÜßẞéèêàçñ€£¥¢§¶©®™°µ–—…•·„“”‚‘’«»‹›←→↑↓↔⇐⇒⇔↵⌘⌥⇧±×÷≈≠≤≥∞√∑∏∂∫πΩΔλ½¼¾¹²³№†‡✓✗★☆"
+
+
+def entry(char):
+    name = NAMES.get(char) or unicodedata.name(char, "").lower().replace("latin ", "").replace(" sign", "")
+    shown = char + "\ufe0f" if char in OLD else char
+    return {"text": shown, "name": name.capitalize(), "words": MORE.get(char, "")} if name else None
+
+
+pictures = [chr(c) for c in [*range(0x1F300, 0x1F650), *range(0x1F680, 0x1F700), *range(0x1F7E0, 0x1F7EC), *range(0x1F90C, 0x1FB00)] if unicodedata.category(chr(c)) == "So"]
+order = dict.fromkeys([*FIRST, *pictures, *sorted(OLD), *SYMBOLS])
+flags = [{"text": "".join(chr(0x1F1E6 + ord(c) - 65) for c in code), "name": f"Flag of {land}", "words": code} for code, land in FLAGS.items()]
+print(json.dumps([*(e for c in order if (e := entry(c))), *flags], ensure_ascii=False))

@@ -1,0 +1,229 @@
+#!/usr/bin/env python3
+"""Programs that open on their workspaces: work modes (quickshell/Modes.qml) and autostart.
+
+modes open       open windows as JSON: [{ class, workspace }], to save them as a mode
+modes start      JSON on stdin: [{ class, command: [..], workspace }]. Starts what is not open yet.
+modes autostart  what the settings say, [{ name, cmd, class, on, workspace, place, hidden }]
+modes session    all windows with what is needed to open them again, for quickshell/Session.qml
+modes restore    JSON on stdin: [{ command: [..], dir, class, name, workspace, hidden, place }]. Opens these like autostart, without what that opens itself.
+modes arrange    the same as autostart, but only starts what is not open yet and puts open windows in their place
+
+workspace: a number as in hypr/spaces.lua, 0 = wherever you are
+place: "" (tiled, in the order of the list), "float", "max" or "full"
+"""
+import json, os, shlex, subprocess, sys, time
+from pathlib import Path
+
+HIDDEN = "special:hidden"
+WAIT = float(os.environ.get("RICE_WAIT", 45))  # seconds for windows to come up
+
+
+def hypr(*args):
+    return subprocess.run(["hyprctl", *args], capture_output=True, text=True, check=True).stdout
+
+
+def clients():
+    return [c for c in json.loads(hypr("clients", "-j")) if c.get("class") is not None and c.get("workspace")]
+
+
+def windows():
+    return [{"class": c["class"], "workspace": c["workspace"]["id"]} for c in clients() if c["class"] and c["workspace"].get("id", 0) > 0]
+
+
+def quoted(text):
+    """A string for Lua"""
+    return '"' + "".join("\\" + c if c in '\\"' else "\\n" if c == "\n" else c for c in text) + '"'
+
+
+def dispatch(what):
+    subprocess.run(["hyprctl", "dispatch", what], stdout=subprocess.DEVNULL)
+
+
+def start(wanted):
+    there = [w["class"].lower() for w in windows()]
+    for app in wanted:
+        name = app["class"].lower()
+        if name in there:  # one window stands for one entry
+            there.remove(name)
+            continue
+        command = shlex.join(app["command"])
+        dispatch(f"hl.dsp.exec_cmd({quoted(command)}, {{ workspace = \"{int(app['workspace'])} silent\" }})")
+
+
+def folder(pid):
+    """Where the shell inside a terminal is"""
+    try:
+        child = Path(f"/proc/{int(pid)}/task/{int(pid)}/children").read_text().split()
+        return os.readlink(f"/proc/{int(child[0])}/cwd") if child else ""
+    except (OSError, ValueError):
+        return ""
+
+
+def session():
+    """In the order they stand on their workspaces"""
+    turned = {m["id"]: (m["height"] > m["width"]) != (m.get("transform", 0) % 2 == 1) for m in json.loads(hypr("monitors", "-j"))}
+    found = [c for c in clients() if c["class"] and c.get("mapped", True) and (c["workspace"]["id"] > 0 or c["workspace"]["name"] == HIDDEN)]
+    found.sort(key=lambda c: (c["workspace"]["id"], c["at"][::-1 if turned.get(c["monitor"]) else 1]))
+    return [{"class": c["class"], "workspace": max(0, c["workspace"]["id"]), "hidden": c["workspace"]["name"] == HIDDEN, "floating": bool(c.get("floating")),
+             "used": c.get("focusHistoryID", 0), "at": i, "dir": folder(c["pid"])} for i, c in enumerate(found)]
+
+
+def restore(wanted):
+    taken = set().union(*(a["names"] for a in entries()))
+    there = [c["class"].lower() for c in clients()]
+    apps = []
+    for a in wanted:
+        name = a["class"].lower()
+        if name in there:
+            there.remove(name)
+            continue
+        cmd = shlex.join(a["command"])
+        if a.get("dir"):
+            cmd = f"cd {shlex.quote(a['dir'])} 2>/dev/null; {cmd}"
+        app = entry(a | {"cmd": cmd}, a["command"][0])
+        # a terminal can be in autostart as "foot btop", that says nothing about the others
+        if a.get("dir") or not app["names"] & taken:
+            apps.append(app)
+    autostart(False, apps, "s")
+
+
+def entry(a, program):
+    ws = a.get("workspace")
+    ws = ws if isinstance(ws, int) and ws > 0 else 0
+    first = program.split("/")[-1]
+    return {"cmd": a["cmd"], "names": {str(n).lower() for n in (a.get("class") or first, first, a.get("name")) if n},
+            "goal": HIDDEN if a.get("hidden") is True else str(ws) if ws else "", "place": a.get("place", "") if not a.get("hidden") else ""}
+
+
+def entries():
+    try:
+        saved = json.loads((Path.home() / ".config/rice/settings.json").read_text()).get("autostart", [])
+    except (OSError, ValueError):
+        return []
+    out = []
+    for a in saved if isinstance(saved, list) else []:
+        if not (isinstance(a, dict) and a.get("on") and isinstance(a.get("cmd"), str) and a["cmd"].strip()):
+            continue
+        out.append(entry(a, a["cmd"].split()[0]))
+    return out
+
+
+def launch(app, n, tag=""):
+    rules = []
+    if app["goal"]:
+        rules.append(f'workspace = "{app["goal"]} silent"')
+    if app["place"] == "float":
+        rules += ["float = true", "center = true"]
+    elif app["place"] == "max":
+        rules.append("maximize = true")
+    elif app["place"] == "full":
+        rules.append("fullscreen = true")
+    # the mark tells later which windows belong to it
+    command = f"export RICE_START={tag}{n}; {app['cmd']}" if rules else app["cmd"]
+    dispatch(f"hl.dsp.exec_cmd({quoted(command)}{', { ' + ', '.join(rules) + ' }' if rules else ''})")
+
+
+def mark(pid):
+    """What launch() left in the environment, None without it"""
+    try:
+        for part in Path(f"/proc/{int(pid)}/environ").read_bytes().split(b"\0"):
+            if part.startswith(b"RICE_START="):
+                return part[11:].decode()
+    except (OSError, ValueError):
+        pass
+    return None
+
+
+def owner(client, apps, marks=True, tag=""):
+    n = mark(client["pid"]) if marks else None
+    # autostart and the last session open at the same time, each keeps to its own
+    if n is not None and n.startswith("s") != (tag == "s"):
+        return None
+    if n is not None and n[len(tag):].isdigit() and int(n[len(tag):]) < len(apps):
+        return int(n[len(tag):])
+    # a program that hands over to a running copy, or that is wrapped, loses the mark
+    return next((i for i, a in enumerate(apps) if client["class"].lower() in a["names"]), None)
+
+
+def settle(client, app):
+    """What the rules at the start did not do"""
+    at = f'window = "address:{client["address"]}"'
+    if app["goal"] and client["workspace"]["name"] != app["goal"] and str(client["workspace"]["id"]) != app["goal"]:
+        dispatch(f'hl.dsp.window.move({{ workspace = "{app["goal"]}", follow = false, {at} }})')
+    if app["place"] == "float" and not client.get("floating"):
+        dispatch(f'hl.dsp.window.float({{ action = "enable", {at} }})')
+        dispatch(f"hl.dsp.window.center({{ {at} }})")
+    elif app["place"] in ("max", "full") and not client.get("fullscreen"):
+        dispatch(f'hl.dsp.window.fullscreen({{ action = "set", mode = "{"maximized" if app["place"] == "max" else "fullscreen"}", {at} }})')
+
+
+def order(apps, mine):
+    """Tiled windows of one workspace stand in the order of the list: from the left, on an upright monitor from the top."""
+    now = clients()
+    upright = {m["id"]: (m["height"] > m["width"]) != (m.get("transform", 0) % 2 == 1) for m in json.loads(hypr("monitors", "-j"))}
+    groups = {}
+    for c in now:
+        n = mine.get(c["address"])
+        if n is not None and apps[n]["goal"] not in ("", HIDDEN) and not c.get("floating") and not c.get("fullscreen") and str(c["workspace"]["id"]) == apps[n]["goal"]:
+            groups.setdefault(apps[n]["goal"], []).append(c)
+    for group in groups.values():
+        turn = -1 if upright.get(group[0]["monitor"]) else 1
+        there = [c["address"] for c in sorted(group, key=lambda c: tuple(c["at"][::turn]))]
+        want = sorted(there, key=lambda a: (mine[a], there.index(a)))
+        for i, address in enumerate(want):
+            if there[i] == address:
+                continue
+            j = there.index(address)
+            # swapping moves the mouse along, so not now
+            hypr("eval", f'local old = hl.get_config("cursor.no_warps") hl.config({{ cursor = {{ no_warps = true }} }}) '
+                         f'hl.dispatch(hl.dsp.window.swap({{ window = "address:{address}", target = "address:{there[i]}" }})) hl.config({{ cursor = {{ no_warps = old }} }})')
+            there[i], there[j] = there[j], there[i]
+
+
+def autostart(again, apps, tag=""):
+    known, mine = set(), {}
+    if again:
+        for c in clients():
+            n = owner(c, apps, marks=False)
+            known.add(c["address"])
+            if n is not None and n not in mine.values():
+                mine[c["address"]] = n
+                settle(c, apps[n])
+    else:
+        known = {c["address"] for c in clients()}
+    for n, app in enumerate(apps):
+        if n not in mine.values():
+            launch(app, n, tag)
+    if not any(a["goal"] or a["place"] for a in apps):
+        return
+    # Windows come up when they like, some programs show a splash first. So keep looking for a while.
+    order(apps, mine)
+    end = time.monotonic() + WAIT
+    while time.monotonic() < end:
+        time.sleep(min(0.5, WAIT / 10))
+        now = clients()
+        new = [c for c in now if c["address"] not in known and c.get("mapped", True)]
+        for c in new:
+            known.add(c["address"])
+            n = owner(c, apps, tag=tag)
+            # one window per entry. If that is gone again it was a splash, and the next one counts.
+            if n is not None and not any(mine.get(o["address"]) == n for o in now):
+                mine[c["address"]] = n
+                settle(c, apps[n])
+        if new:
+            order(apps, mine)
+
+
+match sys.argv[1:]:
+    case ["open"]:
+        print(json.dumps(windows()))
+    case ["start"]:
+        start(json.load(sys.stdin))
+    case ["autostart" | "arrange" as what]:
+        autostart(what == "arrange", entries())
+    case ["session"]:
+        print(json.dumps(session()))
+    case ["restore"]:
+        restore(json.load(sys.stdin))
+    case _:
+        sys.exit(__doc__)

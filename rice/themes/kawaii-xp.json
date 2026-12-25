@@ -1,0 +1,10 @@
+{
+    "name": "Kawaii XP",
+    "hint": "2001, but cute: taskbar and start menu with a bunny, shiny title bars, pastel colors.",
+    "xp": true,
+    "wallpaper": "kawaii-hills.png",
+    "gloss": true,
+    "shadow": 0.3,
+    "maxRound": 4,
+    "settings": { "rounding": 8, "gaps": 5, "border": 4, "opacity": 95, "colorStyle": "scheme-tonal-spot", "barBottom": false }
+}

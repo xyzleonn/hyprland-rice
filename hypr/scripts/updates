@@ -1,0 +1,168 @@
+#!/usr/bin/env python3
+"""Waiting updates for the bar (quickshell/Updates.qml).
+
+updates list    as JSON: { repo: [names], aur: [names], problem, news: [{ title, link, date, manual }], newsProblem }.
+                Changes nothing on the system. News: those of Arch since the last full system upgrade.
+updates run     for a terminal: shows the news, makes a snapshot if the system can, then updates everything.
+                Asks before it installs. Builds the title bars for a new Hyprland, if they were built before.
+"""
+import html, json, os, re, shutil, subprocess, sys
+import xml.etree.ElementTree as ET
+from datetime import datetime, timedelta, timezone
+from email.utils import parsedate_to_datetime
+from pathlib import Path
+from urllib.parse import urlsplit
+
+NEWS = os.environ.get("RICE_NEWS_URL", "https://archlinux.org/feeds/news/")
+LOG = os.environ.get("RICE_PACMAN_LOG", "/var/log/pacman.log")
+MOST = 2 * 1024 * 1024
+# [2026-12-20T18:03:11+0100] [PACMAN] starting full system upgrade
+UPGRADE = re.compile(r"\[([^\]]+)\] \[(?:ALPM|PACMAN)\] starting full system upgrade")
+
+
+def lines(command):
+    """(names, exit code). The first word of every line is a package."""
+    r = subprocess.run(command, capture_output=True, text=True, timeout=120, stdin=subprocess.DEVNULL)
+    return [line.split()[0] for line in r.stdout.splitlines() if line.strip()], r.returncode
+
+
+def helper():
+    return next((h for h in ("paru", "yay") if shutil.which(h)), None)
+
+
+def last_upgrade():
+    """when the last full system upgrade that went through started, without one in the log: 30 days ago"""
+    found = begun = None
+    try:
+        with open(LOG, errors="replace") as log:
+            for line in log:
+                if m := UPGRADE.match(line):
+                    begun = m[1]
+                elif begun and "[PACMAN] Running" in line:
+                    begun = None  # it was called off
+                elif begun and "[ALPM] transaction completed" in line:
+                    found, begun = begun, None
+        if found:
+            return datetime.fromisoformat(found).astimezone()
+    except (OSError, ValueError):
+        pass
+    return datetime.now(timezone.utc) - timedelta(days=30)
+
+
+def plain(text):
+    """without HTML and without anything that could steer a terminal"""
+    text = " ".join(html.unescape(re.sub(r"<[^>]*>", " ", text or "")).split())
+    return "".join(c for c in text if c.isprintable())
+
+
+def parse_news(feed, since):
+    out = []
+    for item in ET.fromstring(feed).iter("item"):
+        title, link = plain(item.findtext("title")), (item.findtext("link") or "").strip()
+        try:
+            date = parsedate_to_datetime(item.findtext("pubDate") or "")
+            url = urlsplit(link)
+        except (ValueError, TypeError):
+            continue
+        date = date if date.tzinfo else date.replace(tzinfo=timezone.utc)
+        if date <= since or url.scheme != "https" or url.netloc != "archlinux.org" or not link.isprintable() or " " in link:
+            continue
+        text = title + " " + plain(item.findtext("description"))
+        out.append({"title": title, "link": link, "date": date.date().isoformat(),
+                    "manual": bool(re.search("manual intervention|requires manual", text, re.I))})
+    return out
+
+
+def news():
+    """(items, problem)"""
+    try:
+        r = subprocess.run(["curl", "-sf", "--max-time", "15", "--max-filesize", str(MOST), NEWS], capture_output=True, timeout=20)
+        # no feed needs a DOCTYPE, and it could blow up the parser
+        if r.returncode == 0 and len(r.stdout) <= MOST and b"<!DOCTYPE" not in r.stdout:
+            return parse_news(r.stdout, last_upgrade()), ""
+    except (OSError, subprocess.TimeoutExpired, ET.ParseError, ValueError, LookupError):
+        pass
+    return [], "The Arch news could not be loaded."
+
+
+def waiting():
+    repo, aur, problem = [], [], ""
+    try:
+        # its own copy of the package lists, the system's stay as they are
+        repo, code = lines(["checkupdates", "--nocolor"])
+        if code not in (0, 2):
+            problem = "The package lists could not be read."
+        if h := helper():
+            aur, _ = lines([h, "-Qua"])
+    except FileNotFoundError:
+        problem = "checkupdates is missing, install pacman-contrib."
+    except subprocess.TimeoutExpired:
+        problem = "Looking for updates took too long."
+    items, news_problem = news()
+    return {"repo": repo, "aur": aur, "problem": problem, "news": items, "newsProblem": news_problem}
+
+
+def installed(package):
+    return subprocess.run(["pacman", "-Qq", package], capture_output=True).returncode == 0
+
+
+def snapshot():
+    """True when it is safe to go on"""
+    if installed("snap-pac"):
+        print("snap-pac takes a snapshot before and after on its own.")
+        return True
+    if shutil.which("snapper") and subprocess.run(["sudo", "snapper", "-c", "root", "list"], capture_output=True).returncode == 0:
+        command = ["sudo", "snapper", "-c", "root", "create", "--cleanup-algorithm", "number", "--description", "before update"]
+    elif shutil.which("timeshift"):
+        command = ["sudo", "timeshift", "--create", "--comments", "before update"]
+    else:
+        print("No snapshot tool is set up (snapper or timeshift), so there is no way back.")
+        return True
+    print("Making a snapshot…")
+    return subprocess.run(command).returncode == 0 or input("The snapshot failed. Update anyway? [y/N] ").strip().lower() == "y"
+
+
+def show_news():
+    items, problem = news()
+    if problem:
+        print(problem, "Have a look at https://archlinux.org/news/ yourself.\n")
+    elif items:
+        print("Arch news since your last full upgrade:\n")
+        for n in items:
+            print(f"  {n['date']}  {'!! Needs manual steps: ' if n['manual'] else ''}{n['title']}\n              {n['link']}")
+        input("\nEnter goes on, Ctrl + C stops. ")
+
+
+def title_bars():
+    """the plugin only fits one Hyprland, so build it for the one that was just installed"""
+    if not (Path.home() / ".local/share/rice/hyprbars").is_dir():
+        return
+    print("\nGetting the title bars ready for the installed Hyprland…")
+    try:
+        ok = subprocess.run([str(Path.home() / ".config/rice/hyprbars/build"), "--installed"]).returncode == 0
+    except OSError:
+        ok = False
+    print("The title bars are ready for the next login." if ok else
+          "Only the title bars could not be built: run ~/.config/rice/hyprbars/build after logging in again.")
+
+
+def run():
+    try:
+        show_news()
+        if snapshot():
+            h = helper()
+            subprocess.run([h, "-Syu"] if h else ["sudo", "pacman", "-Syu"])
+            title_bars()  # also after an error, Hyprland can be new even if an AUR package failed
+        input("\nEnter closes this window. ")
+    except (KeyboardInterrupt, EOFError):
+        pass
+
+
+if __name__ == "__main__":
+    match sys.argv[1:]:
+        case ["list"]:
+            print(json.dumps(waiting()))
+        case ["run"]:
+            run()
+        case _:
+            sys.exit(__doc__)

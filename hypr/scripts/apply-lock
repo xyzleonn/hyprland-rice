@@ -1,0 +1,141 @@
+#!/usr/bin/env bash
+# Writes hyprlock.conf from the settings: big clock on top, picture, name and password below.
+set -euo pipefail
+json=$HOME/.config/rice/settings.json
+state=$HOME/.local/state/rice
+mkdir -p "$state"
+get() { jq -r --arg d "$2" ".$1 | if . == null then \$d else . end" "$json" 2>/dev/null || echo "$2"; }
+int() { local v; v=$(get "$1" "$2"); [[ $v =~ ^[0-9]+$ ]] && echo "$v" || echo "$2"; }
+blur=$(int lockBlur 2) size=$(int lockClockSize 120)
+font=$(get lockFont Inter); font=${font//[^[:alnum:] ._-]/}
+# Inter has its own cut for large sizes
+big=$font; [[ $font != Inter ]] || big="Inter Display"
+wall=$(get lockWallpaper "")
+[[ -f $wall ]] || wall=$(jq -r '.wallpapers[.primary] // (.wallpapers | to_entries[0].value) // ""' "$json" 2>/dev/null || true)
+[[ -f $wall ]] || wall=
+# hyprlang reads # as a comment, ## is the sign itself
+esc() { printf '%s' "${1//#/##}"; }
+time='date +%H:%M'; [[ $(get clock24 true) == true ]] || time='date +%-I:%M'
+
+avatar=
+if [[ $(get lockAvatar true) == true ]]; then
+    if [[ -f $HOME/.face ]]; then
+        avatar=$HOME/.face
+    else
+        # no picture yet: Arch logo in the wallpaper colors
+        avatar=$state/lock-avatar.png
+        bg=$(jq -r .primary "$state/colors.json" 2>/dev/null || echo '#e5b5f8')
+        ink=$(jq -r .ink "$state/colors.json" 2>/dev/null || echo '#442055')
+        { tr '\n' ' ' < /usr/share/pixmaps/archlinux-logo.svg | sed 's/<path d="m23[59][^>]*>//g' | rsvg-convert -h 200 \
+            | magick png:- -trim +repage -resize 130x130 -fill "$ink" -colorize 100 \
+                -background "$bg" -gravity center -extent 240x240 -flatten "$avatar"; } 2>/dev/null || avatar=
+    fi
+fi
+
+new=$(mktemp "$HOME/.config/hypr/.hyprlock.XXXXXX")
+trap 'rm -f -- "$new"' EXIT
+cat > "$new" <<CONF
+# Written by the settings window (Lock & screen off), see scripts/apply-lock.
+source = ~/.config/hypr/hyprlock-colors.conf
+
+general {
+    hide_cursor = true
+    ignore_empty_input = true
+}
+animations {
+    enabled = true
+    bezier = smooth, 0.2, 1, 0.3, 1
+    animation = fadeIn, 1, 4, smooth
+    animation = fadeOut, 1, 3, smooth
+    animation = inputFieldDots, 1, 2, smooth
+}
+
+background {
+    monitor =
+    path = $(esc "$wall")
+    color = \$surface
+    blur_passes = $blur
+    blur_size = 5
+    brightness = 0.85
+    vibrancy = 0.15
+}
+
+label {
+    monitor =
+    text = cmd[update:60000] LC_TIME=C.UTF-8 date +"%A, %-d %B"
+    color = rgba(255, 255, 255, 0.9)
+    font_size = 20
+    font_family = $font Medium
+    shadow_passes = 2
+    shadow_size = 3
+    shadow_boost = 1.4
+    position = 0, -90
+    halign = center
+    valign = top
+}
+label {
+    monitor =
+    text = cmd[update:1000] $time
+    color = rgba(255, 255, 255, 0.92)
+    font_size = $size
+    font_family = $big Light
+    shadow_passes = 2
+    shadow_size = 5
+    shadow_boost = 1.2
+    position = 0, -120
+    halign = center
+    valign = top
+}
+CONF
+[[ -z $avatar ]] || cat >> "$new" <<CONF
+
+image {
+    monitor =
+    path = $(esc "$avatar")
+    size = 76
+    rounding = -1
+    border_size = 0
+    position = 0, 168
+    halign = center
+    valign = bottom
+}
+CONF
+cat >> "$new" <<'CONF'
+
+label {
+    monitor =
+    text = $USER
+    color = rgba(255, 255, 255, 0.95)
+    font_size = 13
+    font_family = @FONT@ Semi-Bold
+    shadow_passes = 2
+    shadow_size = 3
+    shadow_boost = 1.6
+    position = 0, 132
+    halign = center
+    valign = bottom
+}
+input-field {
+    monitor =
+    size = 230, 36
+    outline_thickness = 2
+    rounding = -1
+    inner_color = $pill
+    outer_color = rgba(255, 255, 255, 0.3)
+    font_color = rgb(255, 255, 255)
+    font_family = @FONT@
+    check_color = $primary
+    fail_color = $error
+    dots_size = 0.24
+    dots_spacing = 0.3
+    placeholder_text = <span foreground="##ffffffd9" size="small">Enter Password</span>
+    fail_text = <span size="small">Wrong password</span>
+    capslock_color = $tertiary
+    fade_on_empty = false
+    position = 0, 80
+    halign = center
+    valign = bottom
+}
+CONF
+sed -i "s/^    font_family = @FONT@/    font_family = $font/" "$new"
+chmod 644 "$new"; mv -- "$new" "$HOME/.config/hypr/hyprlock.conf"

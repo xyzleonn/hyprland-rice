@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+# Locks the screen: our own lock screen, or hyprlock if that ends without the right password.
+# hypridle calls it, "loginctl lock-session" locks by hand.
+set -uo pipefail
+exec 9> "${XDG_RUNTIME_DIR:?}/rice-lock"
+flock -n 9 || exit 0 # already locked
+# lock.qml ends with 0 only after the right password
+# without its crash window, which would keep hyprlock from starting
+QS_DISABLE_CRASH_HANDLER=1 qs -p "$HOME/.config/quickshell/lock.qml" 9>&- && exit 0
+exec hyprlock
