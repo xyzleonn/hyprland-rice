@@ -81,8 +81,20 @@ Scroll {
         SettingSlider { title: "Round corners"; key: "rounding"; from: 0; to: 30; unit: " px" }
         SettingSlider { title: "Gaps between windows"; key: "gaps"; from: 0; to: 20; unit: " px" }
         SettingSlider { title: "Window border"; key: "border"; from: 0; to: 6; unit: " px" }
+        Setting {
+            themed: Theme.titled
+            title: "Border color"
+            Segments { options: [{ text: "Gradient", value: "gradient" }, { text: "Plain", value: "plain" }, { text: "Quiet", value: "quiet" }]; value: Config.s.borderStyle; onPicked: v => Config.set("borderStyle", v) }
+        }
+        Setting { themed: Theme.pixel; title: "Shadow"; Segments { options: [{ text: "Off", value: "off" }, { text: "Soft", value: "soft" }, { text: "Strong", value: "strong" }]; value: Config.s.windowShadow; onPicked: v => Config.set("windowShadow", v) } }
+        SettingSlider { title: "Dim the other windows"; hint: "All but the one in use."; key: "dimInactive"; from: 0; to: 50; step: 5; format: v => v ? v + " %" : "Off" }
+    }
+    Card {
+        width: parent.width
         SettingSwitch { title: "Animations"; key: "animations" }
         SettingSlider { title: "Animation speed"; key: "animSpeed"; from: 50; to: 200; step: 10; unit: " %"; enabled: Config.s.animations }
+        Setting { enabled: Config.s.animations; title: "Windows open"; Segments { options: [{ text: "Pop", value: "pop" }, { text: "Slide", value: "slide" }, { text: "Fade", value: "fade" }]; value: Config.s.windowAnim; onPicked: v => Config.set("windowAnim", v) } }
+        Setting { enabled: Config.s.animations; title: "Workspaces change"; Segments { options: [{ text: "Glide", value: "slidefade" }, { text: "Sideways", value: "slide" }, { text: "Up and down", value: "slidevert" }, { text: "Fade", value: "fade" }]; value: Config.s.spaceAnim; onPicked: v => Config.set("spaceAnim", v) } }
     }
     Card {
         width: parent.width

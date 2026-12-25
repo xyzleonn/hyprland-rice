@@ -1,7 +1,7 @@
 import Quickshell.Widgets
 import QtQuick
 
-// Which apps are in the hotbar, and in which order.
+// Which apps are in the dock or hotbar, and in which order.
 Column {
     id: root
     spacing: 4
@@ -15,7 +15,7 @@ Column {
             required property int index
             width: root.width; height: 38; radius: Theme.radiusSmall
             color: Theme.card
-            Label { x: 12; height: parent.height; text: row.index + 1; size: 13; color: Theme.muted }
+            Label { x: 12; height: parent.height; text: row.index < Dock.most ? row.index + 1 : "·"; size: 13; color: Theme.muted }
             IconImage { x: 34; implicitSize: 20; anchors.verticalCenter: parent.verticalCenter; source: Apps.icon(row.modelData) }
             Label { x: 64; width: parent.width - 180; height: parent.height; text: row.modelData.name; size: 13 }
             Row {
@@ -26,7 +26,7 @@ Column {
             }
         }
     }
-    Field { id: search; visible: root.ids.length < Dock.most; width: root.width; icon: "󰐕"; placeholder: "Add an app" }
+    Field { id: search; visible: root.ids.length < Dock.limit; width: root.width; icon: "󰐕"; placeholder: "Add an app" }
     Repeater {
         model: search.visible && search.text.trim() ? Apps.search(search.text).filter(a => !root.ids.includes(a.id)).slice(0, 5) : []
         Button { required property var modelData; width: root.width; text: modelData.name; size: 13; implicitHeight: 32; onClicked: { const id = modelData.id; search.text = ""; Dock.set([...root.ids, id]); } }

@@ -25,7 +25,7 @@ PanelWindow {
 
     MouseArea { anchors.fill: parent; acceptedButtons: Qt.AllButtons; onClicked: UI.close() }
 
-    readonly property var spots: ({ start: "start", wallpapers: "bottom", looks: "bottom", dashboard: "left", calendar: "top", tray: "right", notifications: "right", sound: "right", usage: "right", player: "right", resources: "right", framegen: "right", equalizer: "right", focus: "right" })
+    readonly property var spots: ({ start: "start", wallpapers: "bottom", looks: "bottom", dashboard: "left", calendar: "top", tray: "right", notifications: "right", sound: "right", usage: "right", player: "right", resources: "right", framegen: "right", equalizer: "right", focus: "right", dockMenu: "bottom" })
     // only shown by themes with title bars
     readonly property var titles: ({ dashboard: "My Computer", calendar: "Calendar", notifications: "Notifications", sound: "Sound", usage: "AI usage", player: "Media Player",
         resources: "Task Manager", framegen: "Frame generation", equalizer: "Equalizer", focus: "Focus", launcher: "Run", wallpapers: "Wallpaper", looks: "Looks", overview: "Workspaces", switcher: "Windows", clipboard: "Clipboard", shortcuts: "Help", screenshot: "Screenshot", share: "Share", ask: "Claude" })
@@ -37,7 +37,7 @@ PanelWindow {
         focus: true
         width: box.width; height: box.height
         readonly property var near: UI.anchor && win.spots[win.shown] ? UI.beside(UI.anchor, width, height, win.width, win.height - (UI.anchor.y > win.height / 2 ? 0 : UI.taskbar)) : null
-        x: win.spot === "start" ? 0 : near ? near.x : win.spot === "left" ? 12 : win.spot === "right" ? win.width - width - 12 : Math.round((win.width - width) / 2)
+        x: win.spot === "start" ? 0 : near ? near.x : win.spot === "left" ? Dock.sideRoom("left") - 12 : win.spot === "right" ? win.width - width - Dock.sideRoom("right") + 12 : Math.round((win.width - width) / 2)
         y: win.spot === "start" ? win.height - height - UI.taskbar : near ? near.y : win.spot === "bottom" ? win.height - height - UI.taskbar - (Theme.barBottom ? UI.barRoom : 24) : win.spot === "middle" ? Math.round(Math.max(UI.barRoom, (win.height - height) / 2 - 40))
             : Theme.barBottom ? win.height - height - UI.barRoom : UI.barRoom
         opacity: win.active ? 1 : 0

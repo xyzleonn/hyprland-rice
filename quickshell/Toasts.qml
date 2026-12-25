@@ -7,8 +7,11 @@ PanelWindow {
     screen: Quickshell.screens.find(s => s.name === UI.focusedScreen()) ?? UI.primaryScreen
     visible: Notifs.toasts.length > 0
     // the pixel theme talks from below, like in a game
-    anchors { top: !Theme.pixel; right: !Theme.pixel; bottom: Theme.pixel; left: Theme.pixel }
-    margins { top: 8; right: 12; bottom: 20; left: 20 }
+    readonly property string place: Theme.pixel ? "left-bottom" : Config.s.toastPlace
+    readonly property bool below: place.endsWith("bottom")
+    readonly property bool fromLeft: place.startsWith("left")
+    anchors { top: !below; bottom: below; left: fromLeft; right: place.startsWith("right") }
+    margins { top: 8; right: 12; bottom: Theme.pixel ? 20 : 8; left: Theme.pixel ? 20 : 12 }
     implicitWidth: Theme.style ? 440 : 380
     implicitHeight: Math.max(1, list.implicitHeight)
     color: "transparent"
@@ -36,7 +39,7 @@ PanelWindow {
                     onTriggered: Notifs.hide(card.modelData)
                 }
                 HoverHandler { id: area }
-                NumberAnimation on x { from: Theme.pixel ? -60 : 60; to: 0; duration: Theme.slow; easing.type: Easing.OutCubic }
+                NumberAnimation on x { from: place.startsWith("middle") ? 0 : fromLeft ? -60 : 60; to: 0; duration: Theme.slow; easing.type: Easing.OutCubic }
             }
         }
     }

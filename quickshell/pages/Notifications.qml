@@ -6,6 +6,16 @@ Scroll {
         width: parent.width
         Setting { title: "Do not disturb"; hint: "New notifications only show up in the dashboard."; Switch { checked: Notifs.dnd; onToggled: on => Notifs.dnd = on } }
         SettingSlider { title: "Show notifications for"; key: "toastSeconds"; from: 2; to: 20; unit: " s" }
+        Setting {
+            themed: Theme.pixel
+            title: "Place"; stacked: true
+            Segments {
+                width: parent.width
+                options: [{ text: "Top left", value: "left" }, { text: "Top", value: "middle" }, { text: "Top right", value: "right" }, { text: "Bottom left", value: "left-bottom" }, { text: "Bottom", value: "middle-bottom" }, { text: "Bottom right", value: "right-bottom" }]
+                value: Config.s.toastPlace
+                onPicked: v => Config.set("toastPlace", v)
+            }
+        }
         Setting { title: "Try it"; Button { text: "Send a test"; size: 13; onClicked: Notifs.send("Hello", "This is what a notification looks like.") } }
     }
     Card {

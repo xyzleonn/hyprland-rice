@@ -8,7 +8,8 @@ import QtQuick
 import QtQuick.Effects
 
 // Which part sits where comes from the settings (Bar): barLeft, barCenter,
-// barRight, and barStatus for the icons that share one island.
+// barRight, and barStatus for the icons that share one island. barShape decides what they lie on:
+// pills (each part its own), groups (one for left, middle and right), floating (one for all) or full (from edge to edge).
 PanelWindow {
     id: bar
     required property var modelData
@@ -16,60 +17,138 @@ PanelWindow {
     readonly property bool compact: width < 1400
     readonly property var monitor: Hyprland.monitorFor(modelData)
     readonly property int h: Config.s.barHeight
+    // text and icons grow with the setting, but never out of the bar
+    readonly property real zoom: Math.min(h / 24, Math.max(0.7, Math.min(1.6, Config.s.barScale / 100)))
+    function px(n) { return Math.round(n * zoom); }
     // Matches the 16 px tray icons, measured with JetBrainsMono Nerd Font Propo. If the icons look
     // small and narrow, the shell runs with a fallback font: restart it after installing fonts.
-    readonly property int iconSize: 17
+    readonly property int iconSize: px(17)
     // Same cell as a tray icon, so both islands have an even rhythm.
-    readonly property int iconCell: 18
+    readonly property int iconCell: px(18)
+
+    readonly property string shape: ["groups", "floating", "full"].includes(Config.s.barShape) ? Config.s.barShape : "pills"
+    // the parts share a box, so they have none of their own
+    readonly property bool joined: shape !== "pills"
+    readonly property bool full: shape === "full"
+    readonly property bool bare: joined || Theme.lantern || Config.s.barFill === "none"
+    readonly property int line: Math.max(0, Config.s.barBorder)
+    readonly property int round: full ? 0 : Math.min(h / 2, Config.s.barRound >= 0 ? Config.s.barRound : Theme.radius + 3)
+    readonly property int curve: full && Config.s.barCurves && Config.s.barFill !== "none" && !Theme.pixel ? Math.max(10, Theme.radius + 4) : 0
+    readonly property int gap: joined ? Math.round(Config.s.barSpacing / 2) : Config.s.barSpacing
+    // room between the box and what is in it, so nothing touches its round ends
+    readonly property int inset: joined ? Math.max(2, Math.round(round / 3)) : 0
 
     screen: modelData
+    visible: UI.onScreen(Config.s.barScreens, name)
     anchors { top: !Theme.barBottom; bottom: Theme.barBottom; left: true; right: true }
-    margins { top: Theme.barBottom ? 0 : 8; bottom: Theme.barBottom ? 8 : 0; left: 12; right: 12 }
-    implicitHeight: h
+    // The window reaches the edge of the screen, so the mouse finds a hidden bar there.
+    implicitHeight: h + UI.barEdge + curve
+    readonly property bool hides: Config.s.barHide !== "never"
+    // a hidden one lies over everything else at its edge
+    exclusionMode: hides ? ExclusionMode.Ignore : ExclusionMode.Normal
+    exclusiveZone: h + UI.barEdge
     color: "transparent"
     WlrLayershell.namespace: "rice-bar"
+    mask: Region { item: hiding.shown ? reach : brim }
+    Item { id: reach; width: parent.width; height: bar.h + UI.barEdge; y: Theme.barBottom ? bar.curve : 0 }
+    Item { id: brim; width: parent.width; height: 2; y: Theme.barBottom ? parent.height - height : 0 }
+    HoverHandler { id: over; onHoveredChanged: UI.onBar = hovered ? bar.name : UI.onBar === bar.name ? "" : UI.onBar }
+    EdgeHide { id: hiding; mode: Config.s.barHide; screenName: bar.name; hovered: over.hovered; held: (Dock.overBar && UI.onDock === bar.name) || UI.panel !== "" && UI.screen === bar.name && bar.panels.includes(UI.panel) }
+    // these open from the bar
+    readonly property var panels: ["dashboard", "calendar", "tray", "notifications", "sound", "usage", "player", "resources", "framegen", "equalizer", "focus"]
+    // where a part is on the screen, for its panel
+    function place(item) { return UI.placeOf(item, 0, Theme.barBottom ? bar.screen.height - bar.height : 0); }
 
-    // The lantern theme has no boxes on its own dark picture, only a light shade on any other.
-    readonly property color plain: !Theme.lantern ? Theme.glass : Wall.themed && !Wall.peeking ? "transparent" : Theme.alpha(Theme.surface, 0.6)
+    // panels have their usual spot, but a short bar is far from it
+    function open(panel, item) { UI.toggle(panel, name, body.width < body.most * 0.95 ? place(item) : null); }
+
+    readonly property color plain: plate.base
     // Some themes have clock and workspaces large on the free desktop, see Desktop.qml and Lanterns.qml
     readonly property bool free: Theme.style !== "" && !Spaces.covered(name)
     component Island: Rectangle {
         property alias hovered: hover.hovered
         property bool show: true
         implicitHeight: bar.h
-        radius: Math.min(bar.h / 2, Theme.radius + 3)
+        radius: bar.round
         property color fill: bar.plain
-        color: Theme.pixel ? "transparent" : fill
-        Loader { anchors.fill: parent; active: Theme.pixel; sourceComponent: PixelBox { dot: 3; fill: Theme.surface } }
-        Gloss {}
+        color: Theme.pixel || bar.joined ? "transparent" : fill
+        border { width: Theme.pixel || bar.joined ? 0 : bar.line; color: Theme.alpha(Theme.primary, 0.6) }
+        Loader { anchors.fill: parent; active: Theme.pixel && !bar.joined && Config.s.barFill !== "none"; sourceComponent: PixelBox { dot: 3; fill: Qt.rgba(bar.plain.r, bar.plain.g, bar.plain.b, 1) } }
+        Gloss { shown: !bar.joined && Config.s.barFill !== "none" }
+        // the first one in its row has nothing to be divided from; `parent` is the loader in BarParts
+        Rectangle { visible: bar.joined && Config.s.barDividers && (parent.parent?.x ?? 0) > 0; x: -Math.round(bar.gap / 2) - 1; width: 1; height: Math.round(bar.h * 0.45); anchors.verticalCenter: parent.verticalCenter; color: Theme.alpha(Theme.text, 0.22) }
         HoverHandler { id: hover }
     }
     // with the taskbar of the kawaii XP theme, window titles and the time are down there
-    function only(names) { return Theme.xp ? (names ?? []).filter(n => n !== "title") : names; }
+    function only(names) { return Dock.taskbar ? (names ?? []).filter(n => n !== "title") : names; }
     readonly property var islands: ({ launcher: launcherPart, workspaces: workspacesPart, title: titlePart, clock: clockPart,
         awake: awakePart, mic: micPart, record: recordPart, updates: updatesPart, media: mediaPart, focus: focusPart, tray: trayPart, framegen: framegenPart, equalizer: equalizerPart, usage: usagePart, pet: petPart, status: statusPart })
     readonly property var icons: ({ network: networkIcon, bluetooth: bluetoothIcon, night: nightIcon,
         sound: soundIcon, notifications: bellIcon })
 
-    BarParts { spacing: 8; names: bar.only(Config.s.barLeft); kinds: bar.islands }
-    BarParts { spacing: 8; names: bar.only(Config.s.barCenter); kinds: bar.islands; anchors.horizontalCenter: parent.horizontalCenter }
-    // these only show when there is something to say, whatever the order in the settings is
-    BarParts { spacing: 8; names: ["awake", "mic", "record", "updates", ...bar.only(Config.s.barRight)]; kinds: bar.islands; anchors.right: parent.right }
+    component Back: Plate { fill: Config.s.barFill; line: bar.line; radius: bar.round; height: bar.h }
+    component Group: Back {
+        property BarParts row
+        shown: bar.shape === "groups" && row.width > 0
+        x: row.x - bar.inset; width: row.width + 2 * bar.inset
+    }
+    Item {
+        id: body
+        // as long as the settings say, but the parts always fit in
+        readonly property int most: bar.width - (bar.full ? 0 : 2 * (UI.barEdge ? UI.barEdge + 4 : 0))
+        readonly property int least: 2 * Math.max(leftParts.width, rightParts.width) + middleParts.width + 4 * Math.max(8, bar.gap) + 2 * bar.inset
+        width: bar.full ? most : Math.min(most, Math.max(least, Math.round(most * Math.max(30, Math.min(100, Config.s.barLength)) / 100)))
+        height: bar.h
+        x: Math.round((parent.width - width) / 2)
+        // slides out over the edge
+        readonly property int home: Theme.barBottom ? bar.curve : UI.barEdge
+        y: home + Math.round((1 - hiding.part) * (Theme.barBottom ? 1 : -1) * (bar.h + UI.barEdge + bar.curve))
+        opacity: hiding.part > 0 ? 1 : 0
+        // without a background the text gets a glow, or it is lost on a picture as light as itself
+        layer.enabled: Config.s.barFill === "none" && !Theme.lantern
+        layer.effect: MultiEffect { shadowEnabled: true; shadowColor: Theme.surface; shadowBlur: 0.35; shadowScale: 1; shadowVerticalOffset: 0; blurMax: 16 }
+
+        Back {
+            id: plate
+            shown: bar.shape === "floating" || bar.full
+            width: parent.width
+            // from edge to edge only one side has a border, it is the line below
+            line: bar.full ? 0 : bar.line
+            Rectangle { visible: bar.full && bar.line > 0 && !Theme.pixel; x: bar.curve; width: parent.width - 2 * x; height: bar.line; y: Theme.barBottom ? 0 : parent.height - height; color: plate.border.color }
+        }
+        Repeater {
+            model: bar.curve ? 2 : 0
+            Curve {
+                required property int index
+                mirrored: index === 1; below: Theme.barBottom
+                width: bar.curve; height: bar.curve
+                x: index ? body.width - width : 0; y: Theme.barBottom ? -height : bar.h
+                fill: plate.base; line: plate.border.color; thick: bar.line
+            }
+        }
+        Group { row: leftParts }
+        Group { row: middleParts }
+        Group { row: rightParts }
+        BarParts { id: leftParts; x: bar.inset; spacing: bar.gap; names: bar.only(Config.s.barLeft); kinds: bar.islands }
+        BarParts { id: middleParts; spacing: bar.gap; names: bar.only(Config.s.barCenter); kinds: bar.islands; x: Math.round((parent.width - width) / 2) }
+        // these only show when there is something to say, whatever the order in the settings is
+        BarParts { id: rightParts; spacing: bar.gap; names: ["awake", "mic", "record", "updates", ...bar.only(Config.s.barRight)]; kinds: bar.islands; x: parent.width - width - bar.inset }
+    }
 
     Component {
         id: launcherPart
         Island {
-            width: 44
+            width: bar.px(44)
             readonly property color tint: logo.containsMouse ? Theme.tertiary : Theme.primary
-            fill: Theme.lantern ? bar.plain : tint
-            Icon { anchors.centerIn: parent; text: "󰣇"; size: 18; color: Theme.style ? parent.tint : Theme.ink }
+            fill: bar.bare ? bar.plain : tint
+            Icon { anchors.centerIn: parent; text: Config.s.barLogo || "󰣇"; size: bar.px(18); color: bar.bare || Theme.pixel ? parent.tint : Theme.ink }
             MouseArea {
                 id: logo
                 anchors.fill: parent
                 hoverEnabled: true
                 cursorShape: Qt.PointingHandCursor
                 acceptedButtons: Qt.LeftButton | Qt.RightButton
-                onClicked: e => e.button === Qt.RightButton ? UI.settings() : UI.toggle("dashboard", bar.name)
+                onClicked: e => e.button === Qt.RightButton ? UI.settings() : bar.open("dashboard", parent)
             }
         }
     }
@@ -82,7 +161,7 @@ PanelWindow {
             Row {
                 id: dots
                 anchors.centerIn: parent
-                Label { visible: Theme.pixel && !bar.compact; height: bar.h; leftPadding: 6; rightPadding: 8; size: 14; font.bold: true; text: "Workspace " + (Spaces.place(bar.monitor?.activeWorkspace?.id ?? 1).n) }
+                Label { visible: Theme.pixel && !bar.compact; height: bar.h; leftPadding: 6; rightPadding: 8; size: bar.px(14); font.bold: true; text: "Workspace " + (Spaces.place(bar.monitor?.activeWorkspace?.id ?? 1).n) }
                 Repeater {
                     model: ScriptModel { values: Spaces.shown(bar.name); objectProp: "id" }
                     MouseArea {
@@ -114,7 +193,7 @@ PanelWindow {
                     hoverEnabled: true
                     cursorShape: Qt.PointingHandCursor
                     onClicked: Spaces.go(next, bar.name)
-                    Icon { anchors.centerIn: parent; text: "󰐕"; size: 11; color: more.containsMouse ? Theme.tertiary : Theme.alpha(Theme.muted, 0.6) }
+                    Icon { anchors.centerIn: parent; text: "󰐕"; size: bar.px(11); color: more.containsMouse ? Theme.tertiary : Theme.alpha(Theme.muted, 0.6) }
                 }
             }
         }
@@ -125,33 +204,33 @@ PanelWindow {
             readonly property var window: Hyprland.activeToplevel
             show: !bar.compact && window?.monitor?.name === bar.name && title.text !== ""
             width: Math.min(420, title.implicitWidth + 28)
-            Label { id: title; anchors { fill: parent; leftMargin: 14; rightMargin: 14 } text: parent.window?.title ?? ""; size: 13; color: Theme.muted }
+            Label { id: title; anchors { fill: parent; leftMargin: 14; rightMargin: 14 } text: parent.window?.title ?? ""; size: bar.px(13); color: Theme.muted }
         }
     }
     Component {
         id: clockPart
         Island {
             id: center
-            readonly property bool sky: Config.s.barWeather && Weather.data !== null && (Theme.xp || !bar.compact)
-            show: Theme.xp ? sky : !(bar.free && Widgets.bigClock(bar.name))
+            readonly property bool sky: Config.s.barWeather && Weather.data !== null && (Dock.taskbar || !bar.compact)
+            show: Dock.taskbar ? sky : !(bar.free && Widgets.bigClock(bar.name))
             width: middle.implicitWidth + 30
-            fill: hovered ? Theme.alpha(Theme.raised, Math.max(0.85, Theme.glassAlpha)) : bar.plain
+            fill: hovered && Config.s.barFill !== "none" ? Theme.alpha(Theme.raised, Math.max(0.85, Theme.glassAlpha)) : bar.plain
             Row {
                 id: middle
                 anchors.centerIn: parent
                 spacing: 10
-                Label { visible: !Theme.xp; text: Qt.formatDateTime(clock.date, UI.clockFormat); size: 14; anchors.verticalCenter: parent.verticalCenter; font.bold: true }
-                Label { visible: !Theme.xp && Config.s.barDate && Config.s.clockFormat === ""; text: Qt.locale("en_GB").toString(clock.date, "ddd d MMM"); size: 14; anchors.verticalCenter: parent.verticalCenter; color: Theme.muted }
+                Label { visible: !Dock.taskbar; text: Qt.formatDateTime(clock.date, UI.clockFormat); size: bar.px(14); anchors.verticalCenter: parent.verticalCenter; font.bold: true }
+                Label { visible: !Dock.taskbar && Config.s.barDate && Config.s.clockFormat === ""; text: Qt.locale("en_GB").toString(clock.date, "ddd d MMM"); size: bar.px(14); anchors.verticalCenter: parent.verticalCenter; color: Theme.muted }
                 Row {
                     anchors.verticalCenter: parent.verticalCenter
                     visible: center.sky
                     spacing: 5
                     Icon { text: Weather.icon(Weather.data?.current.weather_code, Weather.data?.current.is_day); size: bar.iconSize; color: Theme.secondary; anchors.verticalCenter: parent.verticalCenter }
-                    Label { text: Weather.data ? Weather.deg(Weather.data.current.temperature_2m) : ""; size: 14; anchors.verticalCenter: parent.verticalCenter }
+                    Label { text: Weather.data ? Weather.deg(Weather.data.current.temperature_2m) : ""; size: bar.px(14); anchors.verticalCenter: parent.verticalCenter }
                 }
             }
             SystemClock { id: clock; precision: Config.s.clockSeconds ? SystemClock.Seconds : SystemClock.Minutes }
-            MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: UI.toggle("calendar", bar.name) }
+            MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: bar.open("calendar", parent) }
         }
     }
     Component {
@@ -164,14 +243,14 @@ PanelWindow {
                 anchors { left: parent.left; leftMargin: 14; verticalCenter: parent.verticalCenter }
                 spacing: 8
                 Icon { text: Media.player?.isPlaying ? "󰝚" : "󰏤"; size: bar.iconSize; color: Theme.secondary; anchors.verticalCenter: parent.verticalCenter }
-                Label { width: Math.min(260, implicitWidth); text: Media.title + (Media.artist ? "  ·  " + Media.artist : ""); size: 13; anchors.verticalCenter: parent.verticalCenter }
+                Label { width: Math.min(260, implicitWidth); text: Media.title + (Media.artist ? "  ·  " + Media.artist : ""); size: bar.px(13); anchors.verticalCenter: parent.verticalCenter }
             }
             // left opens the player, the middle button plays or pauses
             MouseArea {
                 anchors.fill: parent
                 acceptedButtons: Qt.LeftButton | Qt.MiddleButton
                 cursorShape: Qt.PointingHandCursor
-                onClicked: e => e.button === Qt.MiddleButton ? Media.player?.togglePlaying() : UI.toggle("player", bar.name, UI.placeOf(parent, bar.margins.left, bar.margins.top || bar.screen.height - bar.h - bar.margins.bottom))
+                onClicked: e => e.button === Qt.MiddleButton ? Media.player?.togglePlaying() : UI.toggle("player", bar.name, bar.place(parent))
             }
         }
     }
@@ -185,12 +264,12 @@ PanelWindow {
                 anchors.centerIn: parent
                 spacing: 7
                 Icon { text: Focus.onBreak ? "󰅶" : "󰔛"; size: bar.iconSize; color: Focus.onBreak ? Theme.tertiary : Theme.secondary; anchors.verticalCenter: parent.verticalCenter }
-                Label { text: Focus.clock; size: 13; font.bold: true; anchors.verticalCenter: parent.verticalCenter }
+                Label { text: Focus.clock; size: bar.px(13); font.bold: true; anchors.verticalCenter: parent.verticalCenter }
             }
             MouseArea {
                 anchors.fill: parent; cursorShape: Qt.PointingHandCursor
                 acceptedButtons: Qt.LeftButton | Qt.RightButton
-                onClicked: e => e.button === Qt.RightButton ? Focus.stop() : UI.toggle("focus", bar.name)
+                onClicked: e => e.button === Qt.RightButton ? Focus.stop() : bar.open("focus", parent)
             }
         }
     }
@@ -207,18 +286,18 @@ PanelWindow {
                     model: SystemTray.items
                     MouseArea {
                         required property var modelData
-                        width: 18; height: bar.h
+                        width: bar.iconCell; height: bar.h
                         acceptedButtons: Qt.LeftButton | Qt.RightButton | Qt.MiddleButton
                         cursorShape: Qt.PointingHandCursor
                         onClicked: e => {
                             if (e.button === Qt.MiddleButton) modelData.secondaryActivate();
-                            else if (e.button === Qt.RightButton || modelData.onlyMenu) { TrayState.item = modelData; UI.toggle("tray", bar.name); }
+                            else if (e.button === Qt.RightButton || modelData.onlyMenu) { TrayState.item = modelData; bar.open("tray", parent); }
                             else modelData.activate();
                         }
                         // Tray icons in one light color from the wallpaper: first lift dark icons, then tint.
                         // Two steps, as MultiEffect brightens after it tints. Shades inside a logo stay visible.
                         Item {
-                            anchors.centerIn: parent; width: 16; height: 16
+                            anchors.centerIn: parent; width: bar.px(16); height: width
                             layer.enabled: true
                             layer.effect: MultiEffect { colorization: 1; colorizationColor: Theme.secondary }
                             IconImage {
@@ -242,9 +321,9 @@ PanelWindow {
                 anchors.centerIn: parent
                 spacing: 7
                 Icon { text: "󰓅"; size: bar.iconSize; color: FrameGen.current ? Theme.secondary : Theme.muted; anchors.verticalCenter: parent.verticalCenter }
-                Label { text: FrameGen.label + (Stats.gpu >= 0 ? " · " + Math.round(Stats.gpu * 100) + "%" : ""); size: 13; font.bold: true; anchors.verticalCenter: parent.verticalCenter }
+                Label { text: FrameGen.label + (Stats.gpu >= 0 ? " · " + Math.round(Stats.gpu * 100) + "%" : ""); size: bar.px(13); font.bold: true; anchors.verticalCenter: parent.verticalCenter }
             }
-            MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: UI.toggle("framegen", bar.name) }
+            MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: bar.open("framegen", parent) }
         }
     }
     Component {
@@ -256,14 +335,14 @@ PanelWindow {
                 anchors.centerIn: parent
                 spacing: 7
                 Icon { text: "󰺢"; size: bar.iconSize; color: Equalizer.on ? Theme.secondary : Theme.muted; anchors.verticalCenter: parent.verticalCenter }
-                Label { text: Equalizer.label; size: 13; font.bold: true; color: Equalizer.on ? Theme.text : Theme.muted; anchors.verticalCenter: parent.verticalCenter }
+                Label { text: Equalizer.label; size: bar.px(13); font.bold: true; color: Equalizer.on ? Theme.text : Theme.muted; anchors.verticalCenter: parent.verticalCenter }
             }
             // left opens the bands, right switches on or off
             MouseArea {
                 anchors.fill: parent
                 acceptedButtons: Qt.LeftButton | Qt.RightButton
                 cursorShape: Qt.PointingHandCursor
-                onClicked: e => e.button === Qt.RightButton ? Equalizer.setOn(!Equalizer.on) : UI.toggle("equalizer", bar.name)
+                onClicked: e => e.button === Qt.RightButton ? Equalizer.setOn(!Equalizer.on) : bar.open("equalizer", parent)
             }
         }
     }
@@ -271,7 +350,7 @@ PanelWindow {
         id: awakePart
         Island {
             show: Awake.on
-            width: 40
+            width: bar.px(40)
             Icon { anchors.centerIn: parent; text: "󰅶"; size: bar.iconSize; color: Theme.secondary }
             MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: Awake.toggle() }
         }
@@ -290,7 +369,7 @@ PanelWindow {
                 Label {
                     visible: !bar.compact
                     width: Math.min(160, implicitWidth)
-                    text: Audio.title(Audio.listeners[0]) + (Audio.listeners.length > 1 ? " +" + (Audio.listeners.length - 1) : ""); size: 13; anchors.verticalCenter: parent.verticalCenter
+                    text: Audio.title(Audio.listeners[0]) + (Audio.listeners.length > 1 ? " +" + (Audio.listeners.length - 1) : ""); size: bar.px(13); anchors.verticalCenter: parent.verticalCenter
                 }
             }
             // left opens the sound menu, right mutes
@@ -298,7 +377,7 @@ PanelWindow {
                 anchors.fill: parent
                 acceptedButtons: Qt.LeftButton | Qt.RightButton
                 cursorShape: Qt.PointingHandCursor
-                onClicked: e => e.button === Qt.RightButton ? Audio.toggleMute(Audio.source) : UI.toggle("sound", bar.name)
+                onClicked: e => e.button === Qt.RightButton ? Audio.toggleMute(Audio.source) : bar.open("sound", parent)
             }
         }
     }
@@ -312,7 +391,7 @@ PanelWindow {
                 anchors.centerIn: parent
                 spacing: 7
                 Icon { text: "󰑊"; size: bar.iconSize; color: Theme.error; anchors.verticalCenter: parent.verticalCenter }
-                Label { text: Recorder.active ? Recorder.clock : "GIF…"; size: 13; font.bold: true; anchors.verticalCenter: parent.verticalCenter }
+                Label { text: Recorder.active ? Recorder.clock : "GIF…"; size: bar.px(13); font.bold: true; anchors.verticalCenter: parent.verticalCenter }
             }
             MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: Recorder.stop() }
         }
@@ -327,7 +406,7 @@ PanelWindow {
                 anchors.centerIn: parent
                 spacing: 7
                 Icon { text: "󰚰"; size: bar.iconSize; color: Theme.secondary; anchors.verticalCenter: parent.verticalCenter }
-                Label { text: Updates.count; size: 13; font.bold: true; anchors.verticalCenter: parent.verticalCenter }
+                Label { text: Updates.count; size: bar.px(13); font.bold: true; anchors.verticalCenter: parent.verticalCenter }
             }
             // left opens the settings with the list, right updates
             MouseArea {
@@ -347,11 +426,11 @@ PanelWindow {
                 anchors.centerIn: parent
                 spacing: 7
                 // the number is the 5 hour limit, the logo also warns about the week
-                ClaudeLogo { size: 15; color: AiUsage.color(AiUsage.used, Theme.secondary); anchors.verticalCenter: parent.verticalCenter }
+                ClaudeLogo { size: bar.px(15); color: AiUsage.color(AiUsage.used, Theme.secondary); anchors.verticalCenter: parent.verticalCenter }
                 readonly property real fiveHour: AiUsage.fiveHour?.used ?? -1
-                Label { text: AiUsage.percent(usage.fiveHour); size: 13; font.bold: true; color: AiUsage.color(usage.fiveHour, Theme.text); anchors.verticalCenter: parent.verticalCenter }
+                Label { text: AiUsage.percent(usage.fiveHour); size: bar.px(13); font.bold: true; color: AiUsage.color(usage.fiveHour, Theme.text); anchors.verticalCenter: parent.verticalCenter }
             }
-            MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: UI.toggle("usage", bar.name) }
+            MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: bar.open("usage", parent) }
         }
     }
     Component {
@@ -370,10 +449,10 @@ PanelWindow {
                 Label {
                     visible: Config.s.petPercent
                     width: Math.max(implicitWidth, digits.advanceWidth)
-                    text: Math.round(pet.load * 100) + "%"; size: 13; font.bold: true
+                    text: Math.round(pet.load * 100) + "%"; size: bar.px(13); font.bold: true
                     color: runner.hot ? Theme.error : Theme.text
                     horizontalAlignment: Text.AlignRight; anchors.verticalCenter: parent.verticalCenter
-                    TextMetrics { id: digits; font.family: Theme.font; font.pixelSize: 13; font.bold: true; text: "99%" }
+                    TextMetrics { id: digits; font.family: Theme.font; font.pixelSize: Math.round(bar.px(13) * Theme.textScale); font.bold: true; text: "99%" }
                 }
             }
             // left opens the resources, right the settings
@@ -381,7 +460,7 @@ PanelWindow {
                 anchors.fill: parent
                 acceptedButtons: Qt.LeftButton | Qt.RightButton
                 cursorShape: Qt.PointingHandCursor
-                onClicked: e => e.button === Qt.RightButton ? UI.settings("Bar") : UI.toggle("resources", bar.name)
+                onClicked: e => e.button === Qt.RightButton ? UI.settings("Bar") : bar.open("resources", parent)
             }
         }
     }
@@ -425,7 +504,7 @@ PanelWindow {
                 anchors { fill: parent; leftMargin: -5; rightMargin: -5 }
                 acceptedButtons: Qt.LeftButton | Qt.RightButton
                 cursorShape: Qt.PointingHandCursor
-                onClicked: e => e.button === Qt.RightButton ? Audio.toggleMute(Audio.sink) : UI.toggle("sound", bar.name)
+                onClicked: e => e.button === Qt.RightButton ? Audio.toggleMute(Audio.sink) : bar.open("sound", parent)
                 onWheel: e => Audio.setVolume(Audio.sink, Audio.volume + (e.angleDelta.y > 0 ? 0.05 : -0.05))
             }
         }
@@ -438,7 +517,7 @@ PanelWindow {
             MouseArea {
                 anchors { fill: parent; leftMargin: -5; rightMargin: -5 }
                 cursorShape: Qt.PointingHandCursor
-                onClicked: UI.toggle("notifications", bar.name)
+                onClicked: bar.open("notifications", parent)
             }
         }
     }

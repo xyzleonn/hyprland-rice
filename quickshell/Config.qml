@@ -20,6 +20,11 @@ Singleton {
         theme: "", themeWallpaper: false, rounding: 14, gaps: 5, border: 2, blur: true, animations: true, animSpeed: 100, opacity: 75,
         colorStyle: "scheme-vibrant", dark: true, accent: "", font: "JetBrainsMono Nerd Font", cursorTheme: "", cursorSize: 24,
         barWeather: true, barDate: true, clock24: true, clockSeconds: false, clockFormat: "",
+        barShape: "pills", barFill: "glass", barRound: -1, barBorder: 0, barEdge: 8, barSpacing: 8, barLength: 100, barScale: 100, barDividers: false, barCurves: false,
+        barHide: "never", barScreens: "all", barLogo: "󰣇",
+        dockShow: false, dockThemes: ({}), dockSide: "bottom", dockShape: "floating", dockFill: "glass", dockRound: -1, dockBorder: 0, dockEdge: 8, dockSize: 44, dockSpacing: 6, dockZoom: 130,
+        dockHide: "never", dockScreens: "all", dockMarks: "dots", dockIcons: "color", dockOpen: true, dockNames: true, dockLauncher: true,
+        borderStyle: "gradient", windowShadow: "soft", dimInactive: 0, windowAnim: "pop", spaceAnim: "slidefade", toastPlace: "right",
         barBottom: false, barHeight: 34, workspaceStyle: "dots", workspaceAlways: 0, workspacePlus: false, workspaceOwn: "󰋜 󰖟 󰅩 󰉋 󰝚", barLeft: ["launcher", "workspaces", "title"], barCenter: ["clock"],
         barRight: ["media", "focus", "tray", "framegen", "usage", "status"],
         barStatus: ["network", "bluetooth", "night", "sound", "notifications"], dockApps: [],
@@ -48,7 +53,7 @@ Singleton {
     // these change Hyprland itself
     readonly property var hyprKeys: ["theme", "rounding", "gaps", "border", "blur", "animations", "monitors", "primary", "vrr",
         "layout", "variant", "repeatDelay", "repeatRate", "sensitivity", "flatMouse",
-        "terminal", "browser", "files", "animSpeed", "font", "binds", "customBinds", "windowRules", "dropdowns"]
+        "terminal", "browser", "files", "animSpeed", "font", "borderStyle", "windowShadow", "dimInactive", "windowAnim", "spaceAnim", "binds", "customBinds", "windowRules", "dropdowns"]
     // these are the default for links and folders in the whole system
     readonly property var mimeKeys: ["browser", "files"]
 
@@ -132,6 +137,12 @@ Singleton {
             property bool animations: true
             property int opacity: 75
             property int animSpeed: 100
+            // windows, see hyprland.lua
+            property string borderStyle: "gradient" // plain, quiet
+            property string windowShadow: "soft" // off, strong
+            property int dimInactive: 0 // percent
+            property string windowAnim: "pop" // slide, fade
+            property string spaceAnim: "slidefade" // slide, slidevert, fade
             property string accent: ""
             property string font: "JetBrainsMono Nerd Font"
             property string cursorTheme: ""
@@ -158,6 +169,40 @@ Singleton {
             property string clockFormat: ""
             property bool barBottom: false
             property int barHeight: 34
+            // barShape: pills, groups, floating or full. barFill: glass, solid, tint or none. See BarPlate.qml.
+            property string barShape: "pills"
+            property string barFill: "glass"
+            property int barRound: -1 // -1: like windows
+            property int barBorder: 0
+            property int barEdge: 8 // room to the edge of the screen
+            property int barSpacing: 8
+            property int barLength: 100 // percent of the screen
+            property int barScale: 100 // text and icons, percent
+            property bool barDividers: false
+            property bool barCurves: false // full: round corners below it
+            // never, windows (while tiled windows are there) or always
+            property string barHide: "never"
+            property string barScreens: "all" // or main
+            property string barLogo: "󰣇"
+            // see Dock.qml. dockThemes: on or off for each theme, { theme: true }, dockShow is for no theme
+            property bool dockShow: false
+            property var dockThemes: ({})
+            property string dockSide: "bottom" // left, right
+            property string dockShape: "floating" // attached, full
+            property string dockFill: "glass"
+            property int dockRound: -1
+            property int dockBorder: 0
+            property int dockEdge: 8
+            property int dockSize: 44
+            property int dockSpacing: 6
+            property int dockZoom: 130 // percent, under the mouse
+            property string dockHide: "never"
+            property string dockScreens: "all"
+            property string dockMarks: "dots" // line, box, none
+            property string dockIcons: "color" // or theme
+            property bool dockOpen: true // open apps that are not pinned
+            property bool dockNames: true
+            property bool dockLauncher: true
             // see WorkspaceStyles.qml. workspaceAlways: how many show even without windows
             property string workspaceStyle: "dots"
             property int workspaceAlways: 0
@@ -189,6 +234,7 @@ Singleton {
             property string nightTo: "07:00"
             // notifications and focus
             property int toastSeconds: 6
+            property string toastPlace: "right" // left, middle, or below: right-bottom, left-bottom, middle-bottom
             // app names that make no popups
             property var mutedApps: []
             // minutes before an event, 0 = never

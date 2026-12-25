@@ -22,7 +22,8 @@ Item {
         anchors {
             fill: parent; margins: 24
             topMargin: Theme.barBottom ? 24 : UI.barRoom + 12
-            bottomMargin: Theme.barBottom ? UI.barRoom + 12 : 24 + UI.taskbar
+            bottomMargin: (Theme.barBottom ? UI.barRoom + 12 : 24) + UI.taskbar
+            leftMargin: Dock.sideRoom("left"); rightMargin: Dock.sideRoom("right")
         }
         // the big clock of some themes, where the widgets leave room for it
         Loader {

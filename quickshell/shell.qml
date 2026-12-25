@@ -15,9 +15,10 @@ ShellRoot {
 
     Variants { model: Quickshell.screens; Background {} }
     Variants { model: Quickshell.screens; Bar {} }
-    Variants { model: Theme.xp ? Quickshell.screens : []; Taskbar {} }
+    Variants { model: Dock.shown ? Quickshell.screens : []; AppDock {} }
+    Variants { model: Dock.taskbar ? Quickshell.screens : []; Taskbar {} }
     Variants { model: Theme.lantern ? Quickshell.screens : []; Lanterns {} }
-    Variants { model: Theme.pixel ? Quickshell.screens : []; Hotbar {} }
+    Variants { model: Dock.hotbar ? Quickshell.screens : []; Hotbar {} }
     Variants { model: Theme.pixel ? Quickshell.screens : []; Hearts {} }
     Variants { model: Quickshell.screens; Overlay {} }
     Toasts {}
@@ -43,6 +44,7 @@ ShellRoot {
         function record(): void { Recorder.toggle(); }
         function focus(): void { Focus.toggle(); }
         function awake(): void { Awake.toggle(); }
+        function dock(): void { Dock.turn(!Dock.on); }
         function night(): void { Night.toggle(); }
         function notes(): void { Notes.toggle(); }
         function calendar(): void { Events.toggle(); }

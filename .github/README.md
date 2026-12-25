@@ -44,6 +44,11 @@ vom Terminal über Firefox und Discord bis zum Lockscreen.
   stellt Timer und findet Emojis
 - **Einstellungen** mit Suche, statt Configs von Hand zu ändern: Wallpaper, Farben, Monitore, Leiste, Tasten, Autostart,
   Fensterregeln, Ton, Bluetooth, Nachtlicht und mehr
+- **Leiste nach Geschmack:** einzelne Pills, Gruppen, schwebend oder durchgängig von Rand zu Rand, dazu Hintergrund, Rundung,
+  Rand, Länge und automatisches Ausblenden. Zwölf fertige Looks liegen unter Settings > Bar
+- **Dock** auf Wunsch, unten, links oder rechts, mit wachsenden Icons und Rechtsklick-Menü. Du schaltest es unter Settings > Dock
+  an und aus, und jedes Theme merkt sich seine Wahl, auch die Hotbar von Blumenwiese und die Taskleiste von Kawaii XP
+- **Fenster:** Rahmen, Schatten, Animationen und Abdunkeln der übrigen Fenster unter Settings > Appearance
 - **Themes:** die Farben deines Wallpapers oder Retro, Kawaii XP, Laternenlicht und Blumenwiese.
   [Eigene](../rice/docs/themes.md) sind eine Datei
 - **Panels** für Benachrichtigungen, Kalender und Wetter, Ton mit Equalizer, Medien und Zwischenablage, dazu ein Dashboard

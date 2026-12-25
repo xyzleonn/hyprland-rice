@@ -42,6 +42,7 @@ end
 
 ---- Look: round windows, gradient borders in wallpaper colors ----
 local active, inactive = { colors = { c.primary, c.tertiary }, angle = 45 }, c.inactive
+if s.borderStyle == "plain" then active = c.primary elseif s.borderStyle == "quiet" then active = c.outline or c.inactive end
 if s.xp then
     -- Frame of the kawaii XP theme: solid, light from the top left. Windows behind get a paler one.
     local function mix(color, with, part)
@@ -76,7 +77,10 @@ hl.config({
         rounding       = s.rounding,
         rounding_power = s.xp and 2 or 3,
         shadow = s.pixel and { enabled = true, range = 4, sharp = true, color = c.text or "rgb(2b2735)" }
-            or { enabled = not gaming, range = 18, sharp = false, render_power = 3, color = "rgba(00000055)" },
+            or { enabled = s.windowShadow ~= "off" and not gaming, range = s.windowShadow == "strong" and 36 or 18, sharp = false, render_power = 3,
+                color = s.windowShadow == "strong" and "rgba(00000099)" or "rgba(00000055)" },
+        dim_inactive = s.dimInactive > 0 and not gaming,
+        dim_strength = math.max(0, math.min(60, s.dimInactive)) / 100,
         blur   = { enabled = s.blur and not gaming, size = 6, passes = 2 },
     },
     animations = { enabled = s.animations and not gaming },
@@ -120,17 +124,19 @@ hl.config({
 -- Windows have a light spring, workspaces glide.
 hl.curve("spring", { type = "spring", mass = 1, stiffness = 260, damping = 22 })
 hl.curve("smooth", { type = "bezier", points = { { 0.2, 1 }, { 0.3, 1 } } })
+local window_style = ({ slide = "slide", fade = "popin 97%" })[s.windowAnim] or "popin 80%"
+local space_style = ({ slide = "slide", slidevert = "slidevert", fade = "fade" })[s.spaceAnim] or "slidefade 20%"
 local slow = 100 / math.max(25, s.animSpeed)
 hl.animation({ leaf = "global",           enabled = true, speed = 3 * slow,   bezier = "smooth" })
-hl.animation({ leaf = "windows",          enabled = true, speed = 4 * slow,   spring = "spring", style = "popin 80%" })
-hl.animation({ leaf = "windowsOut",       enabled = true, speed = 2 * slow,   bezier = "smooth", style = "popin 80%" })
-hl.animation({ leaf = "workspaces",       enabled = true, speed = 3.5 * slow, bezier = "smooth", style = "slidefade 20%" })
+hl.animation({ leaf = "windows",          enabled = true, speed = 4 * slow,   spring = "spring", style = window_style })
+hl.animation({ leaf = "windowsOut",       enabled = true, speed = 2 * slow,   bezier = "smooth", style = window_style })
+hl.animation({ leaf = "workspaces",       enabled = true, speed = 3.5 * slow, bezier = "smooth", style = space_style })
 hl.animation({ leaf = "specialWorkspace", enabled = true, speed = 4 * slow,   spring = "spring", style = "slidevert" })
 hl.animation({ leaf = "layers",           enabled = true, speed = 2.5 * slow, bezier = "smooth", style = "popin 90%" })
 hl.animation({ leaf = "border",           enabled = true, speed = 5 * slow,   bezier = "smooth" })
 
 -- Only the panels themselves are blurred, not the empty space around them.
-for _, name in ipairs({ "bar", "panel", "toast", "osd", "prompt" }) do
+for _, name in ipairs({ "bar", "dock", "panel", "toast", "osd", "prompt" }) do
     hl.layer_rule({ name = "blur-" .. name, match = { namespace = "rice-" .. name }, blur = true, ignore_alpha = 0.25 })
 end
 hl.layer_rule({ name = "panel-anim", match = { namespace = "rice-panel" }, no_anim = true })

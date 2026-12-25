@@ -31,6 +31,7 @@ Singleton {
         { name: "Dark mode", words: "light theme appearance colors", icon: "󰔎", state: () => flip(Config.s.dark), run: () => Config.setAll({ dark: !Config.s.dark }) },
         { name: "Night light", words: "warm blue eyes", icon: "󰖔", state: () => flip(Night.active), run: () => Night.toggle() },
         { name: "Do not disturb", words: "dnd mute notifications quiet", icon: "󰂛", state: () => flip(Notifs.dnd), run: () => Notifs.dnd = !Notifs.dnd },
+        { name: "Dock", words: "taskbar hotbar show hide apps", icon: "󱂩", state: () => flip(Dock.on), run: () => Dock.turn(!Dock.on) },
         { name: "Keep awake", words: "caffeine lock screen off suspend standby idle presentation", icon: "󰅶", state: () => flip(Awake.on), run: () => Awake.toggle() },
         { name: "Focus mode", words: "concentrate pomodoro timer work", icon: "󰔟", state: () => Focus.running ? (Focus.onBreak ? "Break " : "") + Focus.clock : "Off", run: () => Focus.toggle() },
         ...(Bt.adapter ? [{ name: "Bluetooth", words: "headphones wireless", icon: "󰂯", state: () => flip(Bt.on), run: () => Bt.setOn(!Bt.on) }] : []),

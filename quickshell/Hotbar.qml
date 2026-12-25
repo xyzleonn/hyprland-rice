@@ -12,8 +12,8 @@ PanelWindow {
     anchors.bottom: true
     margins.bottom: 8
     implicitWidth: row.implicitWidth + 16
-    implicitHeight: UI.taskbar - 8
-    exclusiveZone: UI.taskbar - 8
+    implicitHeight: 80
+    exclusiveZone: 80
     color: "transparent"
     WlrLayershell.namespace: "rice-hotbar"
 
@@ -35,7 +35,7 @@ PanelWindow {
                 cursorShape: Qt.PointingHandCursor
                 acceptedButtons: Qt.LeftButton | Qt.MiddleButton | Qt.RightButton
                 // the middle button opens another window
-                onClicked: e => e.button === Qt.RightButton ? UI.settings("Bar") : e.button === Qt.MiddleButton ? Apps.launch(modelData) : Dock.show(modelData)
+                onClicked: e => e.button === Qt.RightButton ? UI.settings("Dock") : e.button === Qt.MiddleButton ? Apps.launch(modelData) : Dock.show(modelData)
                 // white frame around the one in use
                 Rectangle { visible: slot.active; anchors { fill: parent; margins: -4 } color: "#ffffff" }
                 PixelBox { anchors.fill: parent; fill: slot.active ? "#ffe58a" : slot.containsMouse ? "#fffbe6" : Theme.surface }

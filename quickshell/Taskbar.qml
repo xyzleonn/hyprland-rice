@@ -14,7 +14,7 @@ PanelWindow {
 
     screen: modelData
     anchors { bottom: true; left: true; right: true }
-    implicitHeight: UI.taskbar
+    implicitHeight: 40
     color: "transparent"
     WlrLayershell.namespace: "rice-taskbar"
 

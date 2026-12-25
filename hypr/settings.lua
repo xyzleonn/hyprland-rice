@@ -12,6 +12,7 @@ local s = {
     windowRules = {}, -- { class, float, workspace, opacity }
     autostart = {},   -- { name, cmd, on, workspace, place, hidden }, see scripts/modes
     dropdowns = {},   -- { name, cmd, class, keys }
+    borderStyle = "gradient", windowShadow = "soft", dimInactive = 0, windowAnim = "pop", spaceAnim = "slidefade",
     xp = false, pixel = false, -- come from the theme only
 }
 
