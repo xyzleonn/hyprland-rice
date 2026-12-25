@@ -7,7 +7,8 @@ Scroll {
     // "update" or "undo" waits for the second click
     property string sure: ""
     Component.onCompleted: { Backup.refresh(); Updates.refresh(); RiceUpdate.check(false); }
-    Card {
+    Section {
+        title: "System updates"
         width: parent.width
         Setting {
             title: "Update the system"
@@ -39,7 +40,8 @@ Scroll {
         SettingSwitch { title: "Show updates in the bar"; hint: "Looks every three hours."; key: "updatesCheck" }
         Setting { title: "Files"; hint: "Also with Super + E."; Button { text: "Open"; size: 13; onClicked: UI.run([Config.s.files || "luciole"]) } }
     }
-    Card {
+    Section {
+        title: "Rice"
         width: parent.width
         Setting {
             title: "Save the rice to GitHub"
@@ -100,12 +102,14 @@ Scroll {
         }
         SettingSwitch { title: "Look for rice updates"; hint: "Once a day. Nothing is installed on its own."; key: "riceCheck" }
     }
-    Card {
+    Section {
+        title: "Desktop"
         width: parent.width
         Setting { title: "Restart the desktop shell"; hint: "Windows stay open. Also with Super + Shift + R."; Button { text: "Restart"; size: 13; onClicked: UI.run([Config.scripts + "restart-shell"]) } }
         Setting { title: "All config files"; Button { text: "Open folder"; size: 13; onClicked: UI.run([Config.s.files || "luciole", Config.configDir]) } }
     }
-    Card {
+    Section {
+        title: "Warnings"
         width: parent.width
         SettingSwitch { title: "Warnings: full disk"; hint: "A notification, at most once a day per disk."; key: "warnDisk" }
         SettingSlider { title: "A disk counts as full at"; key: "warnDiskAt"; from: 70; to: 98; unit: " %"; enabled: Config.s.warnDisk }

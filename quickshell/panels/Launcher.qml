@@ -188,7 +188,10 @@ Picker {
         group("windows", windows.map(w => ({ rate: Apps.rate(w.title, w.wayland.appId ?? "", q),
             row: { key: "window " + w.address, section: "Open windows", title: w.title, hint: "", kind: w.workspace?.id > 0 ? Spaces.title(w.workspace.id) : "Hidden", image: Apps.windowIcon(w.wayland.appId, w.title), data: w } })), 4);
         group("commands", Commands.all.map(c => ({ rate: Apps.rate(c.name, c.words, q), row: commandRow(c) })), 5);
-        group("settings", Pages.all.map(p => ({ rate: Apps.rate(p.name, p.words, q), row: pageRow(p) })), 4);
+        const pages = Pages.all.map(p => ({ rate: Apps.rate(p.name, p.words, q), row: pageRow(p) }));
+        // single settings, also with typos and in other words, but behind what has the name itself
+        const inside = q.length < 3 ? [] : SettingsSearch.find(q, 6).filter(r => !r.entry.whole).map(r => ({ rate: Math.max(3, Math.min(5, Apps.rate(r.entry.title, "", q))) + (r.score < 7 ? 1 : 0), row: settingRow(r.entry) }));
+        group("settings", [...pages, ...inside], 5);
         group("keys", Config.s.launchKeys.filter(k => k !== own).map(k => ({ rate: Apps.rate(k.name, k.key, q), row: keyRow(k, "", "Keywords") })), 3);
         // notes are searched by their text, which says less than a name
         group("notes", q.length < 2 ? [] : Notes.notes.filter(n => n.text).map(n => ({ rate: Math.max(4, Apps.rate(Notes.title(n), n.text, q)),
@@ -211,6 +214,7 @@ Picker {
         return rows;
     }
     function askRow(question) { return { key: "ask", section: "Claude", title: "Ask Claude", hint: question, kind: "Claude", glyph: "󰚩", data: question }; }
+    function settingRow(e) { return { key: `setting ${e.page}/${e.section}/${e.title}`, section: "Settings", title: e.title, hint: e.page + (e.section ? " › " + e.section : ""), kind: "Settings", glyph: e.icon, data: e }; }
     function pageRow(p) { return { key: "page " + p.name, section: "Settings", title: p.name, hint: "", kind: "Settings", glyph: p.icon, data: p }; }
     function commandRow(c) { return { key: "command " + c.name, section: "Commands", title: c.name, hint: c.hint ?? "", kind: "Command", live: c.state, glyph: c.icon, data: c }; }
     function keyRow(k, rest, section) {
@@ -264,6 +268,7 @@ Picker {
         if (k.startsWith("color ")) return [{ title: "Copy", icon: "󰆏", run: () => copy(d) }];
         if (k.startsWith("event ")) return [...(d.link ? [{ title: "Join", icon: "󰍫", run: () => browse(d.link) }, { title: "Copy link", icon: "󰆏", run: () => copy(d.link) }] : []),
             { title: "Show in calendar", icon: "󰃭", run: () => { Events.pick(d.start); Events.window = true; } }];
+        if (k.startsWith("setting ")) return [{ title: "Open", icon: "󰒓", run: () => UI.settings(d.page, d) }];
         if (k.startsWith("page ")) return [{ title: "Open", icon: "󰒓", run: () => UI.settings(d.name) }];
         if (k.startsWith("note ")) return [{ title: "Open", icon: "󰏌", run: () => { Notes.open(d.file); Notes.window = true; } }, { title: "Copy text", icon: "󰆏", run: () => copy(d.text) }];
         if (k === "new note") return [{ title: "Save", icon: "󰆓", run: () => UI.run([Config.scripts + "notes", "add", d]) }];

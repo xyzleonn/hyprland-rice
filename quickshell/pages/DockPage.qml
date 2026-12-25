@@ -5,7 +5,8 @@ import qs
 Scroll {
     id: page
     readonly property bool on: Dock.shown
-    Card {
+    Section {
+        title: "Dock"
         width: parent.width
         Setting {
             title: Theme.pixel ? "Show the hotbar" : Theme.xp ? "Show the taskbar" : "Show the dock"
@@ -17,10 +18,10 @@ Scroll {
         Setting { visible: page.on; title: "Hide"; hint: "Comes back when the mouse touches the edge of the screen."; Segments { options: [{ text: "Never", value: "never" }, { text: "With windows", value: "windows" }, { text: "Always", value: "always" }]; value: Config.s.dockHide; onPicked: v => Config.set("dockHide", v) } }
         Setting { visible: page.on && Quickshell.screens.length > 1; title: "Monitors"; Segments { options: [{ text: "All", value: "all" }, { text: "Only the main one", value: "main" }]; value: Config.s.dockScreens; onPicked: v => Config.set("dockScreens", v) } }
     }
-    Card {
+    Section {
+        title: "Look"
         width: parent.width
         visible: page.on
-        Label { text: "Look"; font.bold: true }
         Setting {
             title: "Shape"; stacked: true
             Segments { width: parent.width; options: [{ text: "Floating", value: "floating" }, { text: "Attached to the edge", value: "attached" }, { text: "Full width", value: "full" }]; value: Config.s.dockShape; onPicked: v => Config.set("dockShape", v) }
@@ -34,21 +35,21 @@ Scroll {
         SettingSlider { title: "Room between the icons"; key: "dockSpacing"; from: 0; to: 24; unit: " px" }
         SettingSlider { visible: Config.s.dockShape !== "full"; title: "Round corners"; key: "dockRound"; from: -1; to: 40; format: v => v < 0 ? "Windows" : v + " px" }
         SettingSlider { title: "Border"; key: "dockBorder"; from: 0; to: 4; format: v => v ? v + " px" : "Off" }
-        SettingSlider { visible: Config.s.dockShape === "floating"; title: "Room to the edge"; key: "dockEdge"; from: 0; to: 32; unit: " px" }
+        SettingSlider { visible: Config.s.dockShape === "floating"; title: "Room to the edge"; key: "dockMargin"; from: -1; to: 32; format: v => v < 0 ? "Windows" : v + " px" }
         Setting { title: "Icons"; Segments { options: [{ text: "Colorful", value: "color" }, { text: "Theme color", value: "theme" }]; value: Config.s.dockIcons; onPicked: v => Config.set("dockIcons", v) } }
         Setting { title: "Open apps have"; Segments { options: [{ text: "Dots", value: "dots" }, { text: "A line", value: "line" }, { text: "A box", value: "box" }, { text: "Nothing", value: "none" }]; value: Config.s.dockMarks; onPicked: v => Config.set("dockMarks", v) } }
     }
-    Card {
+    Section {
+        title: "What it shows"
         width: parent.width
         visible: page.on
-        Label { text: "What it shows"; font.bold: true }
         SettingSwitch { title: "Launcher button"; key: "dockLauncher" }
         SettingSwitch { title: "Other open apps"; hint: "Behind a line, as long as they are open."; key: "dockOpen" }
         SettingSwitch { title: "Names under the mouse"; key: "dockNames" }
     }
-    Card {
+    Section {
+        title: "Apps"
         width: parent.width
-        Label { text: "Apps"; font.bold: true }
         Label { width: parent.width; wrapMode: Text.Wrap; size: 12; color: Theme.muted; text: "Super + Alt + 1 to 8 opens the first eight, with or without a dock." }
         DockList { width: parent.width }
     }

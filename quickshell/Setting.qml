@@ -14,6 +14,8 @@ Item {
     implicitHeight: stacked ? texts.implicitHeight + slot.implicitHeight + 22 : Math.max(44, texts.implicitHeight + 12, slot.implicitHeight + 8)
     opacity: enabled && !themed ? 1 : 0.45
 
+    function flash() { light.run(); }
+    Flash { id: light; anchors { fill: parent; leftMargin: -8; rightMargin: -8 } }
     Column {
         id: texts
         anchors { left: parent.left; verticalCenter: root.stacked ? undefined : parent.verticalCenter; top: root.stacked ? parent.top : undefined; topMargin: 6 }

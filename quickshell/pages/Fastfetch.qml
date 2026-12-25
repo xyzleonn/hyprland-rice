@@ -15,7 +15,8 @@ Scroll {
         Image { id: pic; x: 16; y: 16; height: 150; width: visible ? 150 : 0; visible: root.st.logo === "picture" && root.st.picture !== ""; source: visible ? Wall.url(root.st.picture) : ""; sourceSize.height: 300; fillMode: Image.PreserveAspectFit }
         Text { id: shown; x: pic.visible ? 190 : 14; y: 14; text: FetchConfig.html; textFormat: Text.RichText; font.family: Theme.mono; font.pixelSize: 12; color: Theme.text }
     }
-    Card {
+    Section {
+        title: "Logo and greeting"
         width: parent.width
         Setting {
             title: "Logo"; stacked: true
@@ -59,10 +60,10 @@ Scroll {
         }
         Setting { title: "Greeting"; hint: "Hello and the name of the computer on top."; Switch { checked: root.st.greeting; onToggled: on => FetchConfig.change({ greeting: on }) } }
     }
-    Card {
+    Section {
+        title: "Lines"
         width: parent.width
         spacing: 4
-        Label { text: "Lines"; font.bold: true; height: 26 }
         Repeater {
             model: root.st.items.length
             Item {
@@ -99,7 +100,8 @@ Scroll {
             }
         }
     }
-    Card {
+    Section {
+        title: "Add"
         width: parent.width
         Setting {
             title: "Add a line"; stacked: true

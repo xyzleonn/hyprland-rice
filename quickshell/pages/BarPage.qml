@@ -5,9 +5,9 @@ import qs
 Scroll {
     id: page
     readonly property var hides: [{ text: "Never", value: "never" }, { text: "With windows", value: "windows" }, { text: "Always", value: "always" }]
-    Card {
+    Section {
+        title: "Looks"
         width: parent.width
-        Label { text: "Looks"; font.bold: true }
         Flow {
             width: parent.width
             spacing: 8
@@ -28,7 +28,8 @@ Scroll {
             }
         }
     }
-    Card {
+    Section {
+        title: "Place and size"
         width: parent.width
         Setting { title: "Position"; themed: Theme.sets("barBottom"); Segments { options: [{ text: "Top", value: false }, { text: "Bottom", value: true }]; value: Theme.barBottom; onPicked: v => Config.set("barBottom", v) } }
         SettingSlider { title: "Height"; key: "barHeight"; from: 24; to: 60; unit: " px" }
@@ -36,9 +37,9 @@ Scroll {
         Setting { title: "Hide"; hint: "Comes back when the mouse touches the edge of the screen."; Segments { options: page.hides; value: Config.s.barHide; onPicked: v => Config.set("barHide", v) } }
         Setting { visible: Quickshell.screens.length > 1; title: "Monitors"; Segments { options: [{ text: "All", value: "all" }, { text: "Only the main one", value: "main" }]; value: Config.s.barScreens; onPicked: v => Config.set("barScreens", v) } }
     }
-    Card {
+    Section {
+        title: "Shape"
         width: parent.width
-        Label { text: "Shape"; font.bold: true }
         Setting {
             title: "Boxes"; stacked: true
             hint: ({ pills: "Every part has its own.", groups: "One each for left, middle and right.", floating: "One for everything, with room around it.", full: "One from edge to edge." })[Config.s.barShape] ?? ""
@@ -50,7 +51,7 @@ Scroll {
         }
         SettingSlider { visible: Config.s.barShape !== "full"; title: "Round corners"; key: "barRound"; from: -1; to: 30; format: v => v < 0 ? "Windows" : v + " px"; enabled: !Theme.pixel }
         SettingSlider { title: "Border"; key: "barBorder"; from: 0; to: 4; format: v => v ? v + " px" : "Off"; enabled: !Theme.pixel }
-        SettingSlider { visible: Config.s.barShape !== "full"; title: "Room to the edge"; key: "barEdge"; from: 0; to: 24; unit: " px" }
+        SettingSlider { visible: Config.s.barShape !== "full"; title: "Room to the edge"; key: "barMargin"; from: -1; to: 24; format: v => v < 0 ? "Windows" : v + " px" }
         SettingSlider { visible: Config.s.barShape !== "full"; title: "Length"; hint: "Never shorter than what is in it."; key: "barLength"; from: 30; to: 100; step: 5; unit: " %" }
         SettingSlider { title: "Room between the parts"; key: "barSpacing"; from: 0; to: 24; unit: " px" }
         SettingSwitch { visible: Config.s.barShape !== "pills"; title: "Lines between the parts"; key: "barDividers" }
@@ -67,9 +68,9 @@ Scroll {
             }
         }
     }
-    Card {
+    Section {
+        title: "Workspaces"
         width: parent.width
-        Label { text: "Workspaces"; font.bold: true }
         Label { visible: Theme.sets("workspaceStyle"); text: "Set by the theme."; size: 12; color: Theme.muted }
         Flow {
             enabled: !Theme.sets("workspaceStyle")
@@ -116,9 +117,9 @@ Scroll {
         SettingSlider { title: "Always show"; hint: "So many per monitor, even without windows. Off shows only the ones in use."; key: "workspaceAlways"; from: 0; to: 10; format: v => v ? "1 to " + v : "Off" }
         SettingSwitch { title: "Plus button"; hint: "Opens the next free workspace on that monitor."; key: "workspacePlus" }
     }
-    Card {
+    Section {
+        title: "Clock"
         width: parent.width
-        Label { text: "Clock"; font.bold: true }
         SettingSwitch { title: "24 hour clock"; key: "clock24"; enabled: Config.s.clockFormat === "" }
         SettingSwitch { title: "Seconds"; key: "clockSeconds" }
         SettingSwitch { title: "Date"; key: "barDate"; enabled: Config.s.clockFormat === "" }
@@ -128,11 +129,11 @@ Scroll {
             Field { width: 230; text: Config.s.clockFormat; placeholder: "HH:mm"; onEdited: Config.set("clockFormat", text) }
         }
     }
-    Card {
+    Section {
+        title: "Pet"
         width: parent.width
         Item {
             width: parent.width; height: 56
-            Label { text: "Pet"; font.bold: true; height: parent.height }
             Pet { load: 0.4; size: 2; anchors { right: parent.right; verticalCenter: parent.verticalCenter } }
         }
         Setting {
@@ -149,18 +150,18 @@ Scroll {
         SettingSwitch { title: "Nap"; hint: "Sleeps while there is almost nothing to do."; key: "petSleep" }
         SettingSwitch { title: "Warning color"; hint: "From 90 % on."; key: "petWarn" }
     }
-    Card {
+    Section {
+        title: "Parts"
         width: parent.width
-        Label { text: "Parts"; font.bold: true }
         OrderList {
             width: parent.width
             sections: [{ title: "Left", key: "barLeft" }, { title: "Middle", key: "barCenter" }, { title: "Right", key: "barRight" }]
             labels: ({ launcher: "Dashboard button", workspaces: "Workspaces", title: "Window title", clock: "Clock", media: "Current song", focus: "Focus timer", tray: "Tray", framegen: "Frame generation", equalizer: "Equalizer", usage: "AI usage", pet: "Pet", status: "Status icons" })
         }
     }
-    Card {
+    Section {
+        title: "Status icons"
         width: parent.width
-        Label { text: "Status icons"; font.bold: true }
         OrderList {
             width: parent.width
             sections: [{ title: "", key: "barStatus" }]

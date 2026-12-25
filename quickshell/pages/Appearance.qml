@@ -16,7 +16,8 @@ Scroll {
         command: ["sh", "-c", "for d in ~/.icons ~/.local/share/icons /usr/share/icons; do for c in \"$d\"/*/cursors; do [ -d \"$c\" ] && basename \"$(dirname \"$c\")\"; done; done | sort -u"]
         stdout: StdioCollector { onStreamFinished: root.cursors = text.trim().split("\n").filter(x => x) }
     }
-    Card {
+    Section {
+        title: "Theme"
         width: parent.width
         Setting {
             title: "Theme"; stacked: true
@@ -35,7 +36,8 @@ Scroll {
             Switch { checked: Config.s.themeWallpaper; onToggled: on => Config.setAll({ themeWallpaper: on }) }
         }
     }
-    Card {
+    Section {
+        title: "Colors"
         width: parent.width
         Setting {
             themed: Theme.sets("colorStyle") || Theme.ownColors
@@ -66,7 +68,7 @@ Scroll {
             }
         }
         Setting {
-            title: "Mode"; themed: Theme.sets("dark")
+            title: "Dark or light"; themed: Theme.sets("dark")
             Segments {
                 options: [{ text: "Dark", icon: "󰖔", value: true }, { text: "Light", icon: "󰖙", value: false }]
                 value: Theme.dark
@@ -76,7 +78,8 @@ Scroll {
         SettingSlider { title: "Transparency"; hint: "Terminal, bar, panels and notifications."; key: "opacity"; from: 40; to: 100; step: 5; format: v => (100 - v) + " %"; onApplied: Wall.recolor() }
         SettingSwitch { title: "Blur behind transparent windows"; key: "blur" }
     }
-    Card {
+    Section {
+        title: "Windows"
         width: parent.width
         SettingSlider { title: "Round corners"; key: "rounding"; from: 0; to: 30; unit: " px" }
         SettingSlider { title: "Gaps between windows"; key: "gaps"; from: 0; to: 20; unit: " px" }
@@ -89,14 +92,16 @@ Scroll {
         Setting { themed: Theme.pixel; title: "Shadow"; Segments { options: [{ text: "Off", value: "off" }, { text: "Soft", value: "soft" }, { text: "Strong", value: "strong" }]; value: Config.s.windowShadow; onPicked: v => Config.set("windowShadow", v) } }
         SettingSlider { title: "Dim the other windows"; hint: "All but the one in use."; key: "dimInactive"; from: 0; to: 50; step: 5; format: v => v ? v + " %" : "Off" }
     }
-    Card {
+    Section {
+        title: "Animations"
         width: parent.width
         SettingSwitch { title: "Animations"; key: "animations" }
         SettingSlider { title: "Animation speed"; key: "animSpeed"; from: 50; to: 200; step: 10; unit: " %"; enabled: Config.s.animations }
         Setting { enabled: Config.s.animations; title: "Windows open"; Segments { options: [{ text: "Pop", value: "pop" }, { text: "Slide", value: "slide" }, { text: "Fade", value: "fade" }]; value: Config.s.windowAnim; onPicked: v => Config.set("windowAnim", v) } }
         Setting { enabled: Config.s.animations; title: "Workspaces change"; Segments { options: [{ text: "Glide", value: "slidefade" }, { text: "Sideways", value: "slide" }, { text: "Up and down", value: "slidevert" }, { text: "Fade", value: "fade" }]; value: Config.s.spaceAnim; onPicked: v => Config.set("spaceAnim", v) } }
     }
-    Card {
+    Section {
+        title: "Font and cursor"
         width: parent.width
         SettingFont { title: "Font"; hint: "Bar and panels. Now: " + Config.s.font; key: "font" }
         Setting {

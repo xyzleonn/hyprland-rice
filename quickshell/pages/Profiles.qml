@@ -24,7 +24,8 @@ Scroll {
     FileDialog { id: open; title: "Import a profile"; nameFilters: ["Profiles (*.json)"]; onAccepted: root.run(["import", root.local(selectedFile)]) }
     FileDialog { id: save; title: "Export"; fileMode: FileDialog.SaveFile; defaultSuffix: "json"; nameFilters: ["Profiles (*.json)"]; onAccepted: root.run(["export", root.outgoing, root.local(selectedFile)]) }
 
-    Card {
+    Section {
+        title: "Save"
         width: parent.width
         Setting {
             title: "Save the current setup"; hint: "Same name again overwrites it."
@@ -37,9 +38,9 @@ Scroll {
         Setting { title: "From a file"; hint: "Profiles can hold commands for keys and autostart. Only import ones you trust."; Button { text: "Import"; size: 13; onClicked: open.open() } }
     }
     Label { visible: text !== ""; width: parent.width; text: root.message || Looks.message; size: 13; color: (root.message ? root.bad : Looks.bad) ? Theme.error : Theme.primary }
-    Card {
+    Section {
+        title: "Profiles"
         width: parent.width
-        Label { text: "Profiles"; font.bold: true }
         Label { visible: root.names.length === 0; text: "None saved yet."; size: 13; color: Theme.muted }
         Repeater {
             model: root.names

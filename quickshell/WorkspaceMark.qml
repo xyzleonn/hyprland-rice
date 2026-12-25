@@ -15,6 +15,8 @@ Item {
     property var icons: []          // of its windows, for "apps"
     readonly property color tint: urgent ? Theme.error : focused ? (Theme.pixel ? "#e8443c" : Theme.primary) : active ? Theme.text
         : hovered ? Theme.tertiary : Theme.alpha(Theme.muted, used ? 0.7 : 0.35)
+    // how far a mark stays away from the sides of its cell, so the bar can count from what is seen
+    readonly property int slack: ({ dots: 5, pills: 4, lines: 3, squares: 4, hearts: 3, stars: 3, paws: 3, pacman: 3, apps: icons.length ? 0 : 5 })[kind] ?? 0
     readonly property var signs: WorkspaceStyles.signs[kind] ?? null
     implicitWidth: Math.max(18, look.item?.implicitWidth ?? 0)
     implicitHeight: 24

@@ -29,32 +29,33 @@ Scroll {
             Label { width: 32; anchors.verticalCenter: parent.verticalCenter; text: Math.round((level.node?.audio?.volume ?? 0) * 100); size: 13; color: Theme.muted }
         }
     }
-    Card {
+    Section {
+        title: "Output"
         width: parent.width
-        Label { text: "Output"; font.bold: true }
         Devices { model: Audio.sinks; current: Audio.sink; onPicked: n => Pipewire.preferredDefaultAudioSink = n }
         Level { title: "Volume"; node: Audio.sink }
     }
-    Card {
+    Section {
+        title: "Effects"
         width: parent.width
         Setting { title: "Equalizer"; hint: "For " + (Audio.sink?.description ?? "this output") + ". Every output keeps its own."; Switch { checked: Equalizer.on; onToggled: on => Equalizer.setOn(on) } }
         EqControls { width: parent.width }
     }
-    Card {
+    Section {
+        title: "Microphone"
         width: parent.width
-        Label { text: "Microphone"; font.bold: true }
         Devices { model: Audio.sources; current: Audio.source; onPicked: n => Pipewire.preferredDefaultAudioSource = n }
         Level { title: "Volume"; node: Audio.source }
     }
-    Card {
+    Section {
+        title: "Apps"
         width: parent.width
-        Label { text: "Apps"; font.bold: true }
         Label { visible: Audio.streams.length === 0; text: "Nothing is playing."; size: 13; color: Theme.muted }
         Repeater { model: Audio.streams; Level { required property var modelData; node: modelData; title: Audio.title(modelData) } }
     }
-    Card {
+    Section {
+        title: "Player"
         width: parent.width
-        Label { text: "Player"; font.bold: true }
         SettingSwitch { title: "Lyrics"; hint: "Shows the words of the song in place of the cover. Sends title, artist, album and length to lrclib.net."; key: "lyrics" }
     }
 }

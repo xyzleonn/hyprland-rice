@@ -8,9 +8,9 @@ Scroll {
         { text: "DuckDuckGo", value: "https://duckduckgo.com/?q={query}" }, { text: "Google", value: "https://www.google.com/search?q={query}" },
         { text: "Startpage", value: "https://www.startpage.com/sp/search?query={query}" }, { text: "Ecosia", value: "https://www.ecosia.org/search?q={query}" }
     ]
-    Card {
+    Section {
+        title: "What the launcher finds"
         width: parent.width
-        Label { text: "What the launcher finds"; font.bold: true }
         Repeater {
             model: [
                 { id: "files", title: "Files and folders", hint: "From two letters on. Super + Shift + Space searches only files." }, { id: "windows", title: "Open windows" },
@@ -32,16 +32,17 @@ Scroll {
             Field { width: 420; text: Config.s.launchWeb; onAccepted: { if (/^https?:\/\/.*\{query\}/.test(text.trim())) Config.set("launchWeb", text.trim()); else text = Config.s.launchWeb; } }
         }
     }
-    Card {
+    Section {
+        title: "Claude"
         width: parent.width
         Setting {
             title: "Claude"; hint: Ask.available ? "Answers through Claude Code and counts towards your limits. Marked text only goes along when you ask about it. Also with Super + I." : "Needs Claude Code. Restart the shell after installing it."
             Segments { options: [{ text: "Haiku, fast", value: "haiku" }, { text: "Sonnet", value: "sonnet" }, { text: "Opus", value: "opus" }]; value: Config.s.askModel; onPicked: v => Config.set("askModel", v) }
         }
     }
-    Card {
+    Section {
+        title: "Keywords"
         width: parent.width
-        Label { text: "Keywords"; font.bold: true }
         Label { width: parent.width; wrapMode: Text.Wrap; size: 13; color: Theme.muted; text: "Type the keyword in the launcher. A web address opens, with {query} for what you type behind it. Any other text is copied." }
         Repeater {
             model: Config.s.launchKeys.length
@@ -75,9 +76,9 @@ Scroll {
             }
         }
     }
-    Card {
+    Section {
+        title: "Files"
         width: parent.width
-        Label { text: "Files"; font.bold: true }
         SettingSwitch { title: "Hidden files"; hint: "Off, a search such as .config or .bashrc still finds them."; key: "launchHidden" }
         Label { width: parent.width; wrapMode: Text.Wrap; size: 13; color: Theme.muted; text: "Your home folder is always searched. Add others, such as a second drive." }
         Repeater {

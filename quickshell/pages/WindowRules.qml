@@ -9,9 +9,9 @@ Scroll {
     function edit(i, part) { Config.set("windowRules", Config.s.windowRules.map((r, n) => n === i ? Object.assign({}, r, part) : r)); }
     function add(c) { if (c && !Config.s.windowRules.some(r => r.class === c)) Config.set("windowRules", [...Config.s.windowRules, { class: c, float: false, workspace: 0, opacity: 100 }]); }
 
-    Card {
+    Section {
+        title: "Add a rule"
         width: parent.width
-        Label { text: "Add a rule"; font.bold: true }
         Label { width: parent.width; text: "Pick an open window or type its class."; size: 13; color: Theme.muted }
         Flow {
             width: parent.width; spacing: 6
@@ -21,16 +21,13 @@ Scroll {
     }
     Repeater {
         model: Config.s.windowRules.length
-        Card {
+        Section {
+            title: r.class
             id: rule
             required property int index
             readonly property var r: Config.s.windowRules[index] ?? ({ class: "", float: false, workspace: 0, opacity: 100 })
             width: root.width
-            Item {
-                width: parent.width; height: 32
-                Label { height: parent.height; text: rule.r.class; font.bold: true; color: Theme.primary }
-                Button { anchors.right: parent.right; flat: true; icon: "󰩹"; size: 13; implicitHeight: 32; onClicked: Config.set("windowRules", Config.s.windowRules.filter((x, n) => n !== rule.index)) }
-            }
+            extra: Button { flat: true; icon: "󰩹"; size: 13; implicitHeight: 32; onClicked: Config.set("windowRules", Config.s.windowRules.filter((x, n) => n !== rule.index)) }
             Setting { title: "Floating"; Switch { checked: rule.r.float; onToggled: on => root.edit(rule.index, { float: on }) } }
             Setting {
                 title: "Opens on workspace"

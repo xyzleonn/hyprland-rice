@@ -8,7 +8,8 @@ Scroll {
     // clears the fields once it worked
     Connections { target: Events; function onSaved() { name.text = ""; link.text = ""; } }
 
-    Card {
+    Section {
+        title: "Calendar"
         width: parent.width
         Setting { title: "Calendar window"; hint: "Also opens from the clock in the bar."; Button { text: "Open"; size: 13; onClicked: Events.window = true } }
         Setting {
@@ -30,9 +31,9 @@ Scroll {
             Timer { id: again; interval: 300; onTriggered: Events.refresh() }
         }
     }
-    Card {
+    Section {
+        title: "Online calendars"
         width: parent.width
-        Label { text: "Online calendars"; font.bold: true }
         Label { visible: Events.links.length === 0; text: "None yet."; size: 13; color: Theme.muted }
         Repeater {
             model: Events.links
@@ -49,9 +50,9 @@ Scroll {
             }
         }
     }
-    Card {
+    Section {
+        title: "Add a calendar"
         width: parent.width
-        Label { text: "Add one"; font.bold: true }
         Field { id: name; width: parent.width; placeholder: "Name, such as Google"; input.maximumLength: 40 }
         Field { id: link; width: parent.width; placeholder: "Private link, https:// or webcal://"; input.echoMode: TextInput.PasswordEchoOnEdit; onAccepted: add.clicked() }
         Label { visible: Events.error !== ""; width: parent.width; text: Events.error; size: 13; color: Theme.error; wrapMode: Text.Wrap }

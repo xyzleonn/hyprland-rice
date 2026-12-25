@@ -29,33 +29,25 @@ Scroll {
             }
         }
     }
-    Card {
+    Section {
+        title: "Smooth games"
         width: parent.width
         SettingSwitch { title: "Variable refresh rate"; hint: "Only in fullscreen, on monitors that support it. Smoother games. Switch it off if the picture flickers."; key: "vrr" }
     }
     Repeater {
         model: Displays.list
-        Card {
+        Section {
+            title: modelData.name
             id: card
             required property var modelData
             required property int index
             readonly property string size: modelData.mode.split("@")[0]
             width: root.width
-            Item {
-                width: parent.width; height: 36
-                Column {
-                    width: parent.width - buttons.width - 12
-                    Label { text: card.modelData.name; font.bold: true; size: 15 }
-                    Label { width: parent.width; text: card.modelData.title; size: 12; color: Theme.muted }
-                }
-                Row {
-                    id: buttons
-                    anchors.right: parent.right
-                    spacing: 8
-                    Button { visible: card.index < Displays.list.length - 1; text: "Move right"; icon: "󰁔"; size: 13; implicitHeight: 32; onClicked: Displays.swap(card.index) }
-                    Button { text: card.modelData.name === Config.s.primary ? "Main monitor" : "Make main monitor"; checked: card.modelData.name === Config.s.primary; size: 13; implicitHeight: 32; onClicked: if (!checked) Displays.setPrimary(card.modelData.name) }
-                }
-            }
+            hint: modelData.title
+            extra: [
+                Button { visible: card.index < Displays.list.length - 1; text: "Move right"; icon: "󰁔"; size: 13; implicitHeight: 32; onClicked: Displays.swap(card.index) },
+                Button { text: card.modelData.name === Config.s.primary ? "Main monitor" : "Make main monitor"; checked: card.modelData.name === Config.s.primary; size: 13; implicitHeight: 32; onClicked: if (!checked) Displays.setPrimary(card.modelData.name) }
+            ]
             Setting {
                 title: "Scaling"; hint: "Larger text and windows. Looks like " + Displays.looksLike(card.modelData.mode, card.modelData.scale) + "."; stacked: true
                 Segments {

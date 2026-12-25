@@ -14,8 +14,10 @@ Singleton {
     property string toolSearch: ""
     // room the panels keep to the bar
     readonly property int barRoom: Config.s.barHeight + barEdge + 8
+    // like between windows and the edge, see gaps_out in hyprland.lua
+    function margin(v) { return v < 0 ? Theme.value("gaps") * 2 + 2 : v; }
     // a bar over the whole width has no gap to the screen
-    readonly property int barEdge: Config.s.barShape === "full" ? 0 : Math.max(0, Config.s.barEdge)
+    readonly property int barEdge: Config.s.barShape === "full" ? 0 : margin(Config.s.barMargin)
     // height of what is at the bottom: the taskbar of the kawaii XP theme, the hotbar of the pixel theme or the dock
     readonly property int taskbar: Dock.own ? (Dock.on ? Dock.ownRoom : 0) : Dock.shown && Dock.side === "bottom" && Config.s.dockHide === "never" ? Dock.room : 0
     // true if bar or dock ("all" or "main" in the settings) belong on this monitor
@@ -70,9 +72,14 @@ Singleton {
         launchMode = mode;
         open("launcher");
     }
-    function settings(page) {
+    // goal: an entry of SettingsSearch.qml, the page scrolls to it
+    property var settingsGoal: null
+    // a section of the settings came or went
+    signal sectionsMoved()
+    function settings(page, goal) {
         close();
         if (page) settingsPage = page;
+        settingsGoal = goal ?? null;
         settingsOpen = true;
     }
     // reads everything again that comes from outside: limits, contributions, weather, calendars, notes, to-dos and wallpapers

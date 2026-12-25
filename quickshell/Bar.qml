@@ -25,18 +25,26 @@ PanelWindow {
     readonly property int iconSize: px(17)
     // Same cell as a tray icon, so both islands have an even rhythm.
     readonly property int iconCell: px(18)
+    // One rhythm for all parts, on whole pixels or icons get blurred: from what a part shows to its side,
+    // between an icon and its text, and between icons that stand next to each other.
+    // Without boxes around the parts there is no edge to keep away from, so they move together.
+    readonly property int pad: loose ? px(6) : px(12)
+    readonly property int near: px(7)
+    readonly property int apart: px(10)
 
     readonly property string shape: ["groups", "floating", "full"].includes(Config.s.barShape) ? Config.s.barShape : "pills"
     // the parts share a box, so they have none of their own
     readonly property bool joined: shape !== "pills"
+    // nothing is drawn around a single part
+    readonly property bool loose: joined || bare && (line === 0 || Theme.pixel)
     readonly property bool full: shape === "full"
     readonly property bool bare: joined || Theme.lantern || Config.s.barFill === "none"
     readonly property int line: Math.max(0, Config.s.barBorder)
     readonly property int round: full ? 0 : Math.min(h / 2, Config.s.barRound >= 0 ? Config.s.barRound : Theme.radius + 3)
     readonly property int curve: full && Config.s.barCurves && Config.s.barFill !== "none" && !Theme.pixel ? Math.max(10, Theme.radius + 4) : 0
-    readonly property int gap: joined ? Math.round(Config.s.barSpacing / 2) : Config.s.barSpacing
+    readonly property int gap: loose ? Math.round(Config.s.barSpacing / 2) : Config.s.barSpacing
     // room between the box and what is in it, so nothing touches its round ends
-    readonly property int inset: joined ? Math.max(2, Math.round(round / 3)) : 0
+    readonly property int inset: (loose ? px(12) - pad : 0) + (joined ? Math.max(2, Math.round(round / 3)) : 0)
 
     screen: modelData
     visible: UI.onScreen(Config.s.barScreens, name)
@@ -68,6 +76,9 @@ PanelWindow {
     component Island: Rectangle {
         property alias hovered: hover.hovered
         property bool show: true
+        // how wide it is without the room at its sides
+        property real content: 0
+        width: Math.ceil(content) + 2 * bar.pad
         implicitHeight: bar.h
         radius: bar.round
         property color fill: bar.plain
@@ -76,7 +87,7 @@ PanelWindow {
         Loader { anchors.fill: parent; active: Theme.pixel && !bar.joined && Config.s.barFill !== "none"; sourceComponent: PixelBox { dot: 3; fill: Qt.rgba(bar.plain.r, bar.plain.g, bar.plain.b, 1) } }
         Gloss { shown: !bar.joined && Config.s.barFill !== "none" }
         // the first one in its row has nothing to be divided from; `parent` is the loader in BarParts
-        Rectangle { visible: bar.joined && Config.s.barDividers && (parent.parent?.x ?? 0) > 0; x: -Math.round(bar.gap / 2) - 1; width: 1; height: Math.round(bar.h * 0.45); anchors.verticalCenter: parent.verticalCenter; color: Theme.alpha(Theme.text, 0.22) }
+        Rectangle { visible: bar.joined && Config.s.barDividers && (parent.parent?.x ?? 0) > 0; x: -Math.round((bar.gap + 1) / 2); width: 1; height: Math.round(bar.h * 0.45); anchors.verticalCenter: parent.verticalCenter; color: Theme.alpha(Theme.text, 0.22) }
         HoverHandler { id: hover }
     }
     // with the taskbar of the kawaii XP theme, window titles and the time are down there
@@ -95,7 +106,7 @@ PanelWindow {
     Item {
         id: body
         // as long as the settings say, but the parts always fit in
-        readonly property int most: bar.width - (bar.full ? 0 : 2 * (UI.barEdge ? UI.barEdge + 4 : 0))
+        readonly property int most: bar.width - (bar.full ? 0 : 2 * UI.barEdge)
         readonly property int least: 2 * Math.max(leftParts.width, rightParts.width) + middleParts.width + 4 * Math.max(8, bar.gap) + 2 * bar.inset
         width: bar.full ? most : Math.min(most, Math.max(least, Math.round(most * Math.max(30, Math.min(100, Config.s.barLength)) / 100)))
         height: bar.h
@@ -138,10 +149,10 @@ PanelWindow {
     Component {
         id: launcherPart
         Island {
-            width: bar.px(44)
+            content: bar.iconCell
             readonly property color tint: logo.containsMouse ? Theme.tertiary : Theme.primary
             fill: bar.bare ? bar.plain : tint
-            Icon { anchors.centerIn: parent; text: Config.s.barLogo || "󰣇"; size: bar.px(18); color: bar.bare || Theme.pixel ? parent.tint : Theme.ink }
+            Icon { anchors.centerIn: parent; text: Config.s.barLogo || "󰣇"; size: bar.iconSize; color: bar.bare || Theme.pixel ? parent.tint : Theme.ink }
             MouseArea {
                 id: logo
                 anchors.fill: parent
@@ -156,13 +167,17 @@ PanelWindow {
         id: workspacesPart
         Island {
             show: !(Theme.lantern && bar.free)
-            width: dots.implicitWidth + 16
+            id: spaces
+            content: dots.width - startSlack - endSlack
+            readonly property int startSlack: word.visible ? 0 : marks.count ? marks.itemAt(0)?.slack ?? 0 : 0
+            readonly property int endSlack: more.visible ? 3 : marks.count ? marks.itemAt(marks.count - 1)?.slack ?? 0 : 0
             WheelHandler { acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad; onWheel: e => Spaces.step(bar.name, e.angleDelta.y > 0 ? -1 : 1) }
             Row {
                 id: dots
-                anchors.centerIn: parent
-                Label { visible: Theme.pixel && !bar.compact; height: bar.h; leftPadding: 6; rightPadding: 8; size: bar.px(14); font.bold: true; text: "Workspace " + (Spaces.place(bar.monitor?.activeWorkspace?.id ?? 1).n) }
+                x: bar.pad - spaces.startSlack
+                Label { id: word; visible: Theme.pixel && !bar.compact; height: bar.h; rightPadding: bar.near; size: bar.px(13); font.bold: true; text: "Workspace " + (Spaces.place(bar.monitor?.activeWorkspace?.id ?? 1).n) }
                 Repeater {
+                    id: marks
                     model: ScriptModel { values: Spaces.shown(bar.name); objectProp: "id" }
                     MouseArea {
                         id: spot
@@ -170,6 +185,7 @@ PanelWindow {
                         readonly property var ws: modelData.ws
                         readonly property var windows: ws?.toplevels.values ?? []
                         width: mark.implicitWidth; height: bar.h
+                        readonly property int slack: mark.slack
                         hoverEnabled: true
                         cursorShape: Qt.PointingHandCursor
                         onClicked: ws ? ws.activate() : Spaces.go(modelData.id, bar.name)
@@ -203,8 +219,8 @@ PanelWindow {
         Island {
             readonly property var window: Hyprland.activeToplevel
             show: !bar.compact && window?.monitor?.name === bar.name && title.text !== ""
-            width: Math.min(420, title.implicitWidth + 28)
-            Label { id: title; anchors { fill: parent; leftMargin: 14; rightMargin: 14 } text: parent.window?.title ?? ""; size: bar.px(13); color: Theme.muted }
+            content: Math.min(392, title.implicitWidth)
+            Label { id: title; anchors { fill: parent; leftMargin: bar.pad; rightMargin: bar.pad } text: parent.window?.title ?? ""; size: bar.px(13); color: Theme.muted }
         }
     }
     Component {
@@ -213,20 +229,20 @@ PanelWindow {
             id: center
             readonly property bool sky: Config.s.barWeather && Weather.data !== null && (Dock.taskbar || !bar.compact)
             show: Dock.taskbar ? sky : !(bar.free && Widgets.bigClock(bar.name))
-            width: middle.implicitWidth + 30
+            content: middle.implicitWidth
             fill: hovered && Config.s.barFill !== "none" ? Theme.alpha(Theme.raised, Math.max(0.85, Theme.glassAlpha)) : bar.plain
             Row {
                 id: middle
                 anchors.centerIn: parent
-                spacing: 10
-                Label { visible: !Dock.taskbar; text: Qt.formatDateTime(clock.date, UI.clockFormat); size: bar.px(14); anchors.verticalCenter: parent.verticalCenter; font.bold: true }
-                Label { visible: !Dock.taskbar && Config.s.barDate && Config.s.clockFormat === ""; text: Qt.locale("en_GB").toString(clock.date, "ddd d MMM"); size: bar.px(14); anchors.verticalCenter: parent.verticalCenter; color: Theme.muted }
+                spacing: bar.apart
+                Label { visible: !Dock.taskbar; text: Qt.formatDateTime(clock.date, UI.clockFormat); size: bar.px(13); anchors.verticalCenter: parent.verticalCenter; font.bold: true }
+                Label { visible: !Dock.taskbar && Config.s.barDate && Config.s.clockFormat === ""; text: Qt.locale("en_GB").toString(clock.date, "ddd d MMM"); size: bar.px(13); anchors.verticalCenter: parent.verticalCenter; color: Theme.muted }
                 Row {
                     anchors.verticalCenter: parent.verticalCenter
                     visible: center.sky
-                    spacing: 5
+                    spacing: bar.near
                     Icon { text: Weather.icon(Weather.data?.current.weather_code, Weather.data?.current.is_day); size: bar.iconSize; color: Theme.secondary; anchors.verticalCenter: parent.verticalCenter }
-                    Label { text: Weather.data ? Weather.deg(Weather.data.current.temperature_2m) : ""; size: bar.px(14); anchors.verticalCenter: parent.verticalCenter }
+                    Label { text: Weather.data ? Weather.deg(Weather.data.current.temperature_2m) : ""; size: bar.px(13); anchors.verticalCenter: parent.verticalCenter }
                 }
             }
             SystemClock { id: clock; precision: Config.s.clockSeconds ? SystemClock.Seconds : SystemClock.Minutes }
@@ -237,13 +253,13 @@ PanelWindow {
         id: mediaPart
         Island {
             show: !bar.compact && Media.title !== ""
-            width: Math.min(320, media.implicitWidth + 28)
+            content: media.implicitWidth
             Row {
                 id: media
-                anchors { left: parent.left; leftMargin: 14; verticalCenter: parent.verticalCenter }
-                spacing: 8
+                anchors { left: parent.left; leftMargin: bar.pad; verticalCenter: parent.verticalCenter }
+                spacing: bar.near
                 Icon { text: Media.player?.isPlaying ? "󰝚" : "󰏤"; size: bar.iconSize; color: Theme.secondary; anchors.verticalCenter: parent.verticalCenter }
-                Label { width: Math.min(260, implicitWidth); text: Media.title + (Media.artist ? "  ·  " + Media.artist : ""); size: bar.px(13); anchors.verticalCenter: parent.verticalCenter }
+                Label { width: Math.min(260, implicitWidth); text: Media.title + (Media.artist ? " · " + Media.artist : ""); size: bar.px(13); anchors.verticalCenter: parent.verticalCenter }
             }
             // left opens the player, the middle button plays or pauses
             MouseArea {
@@ -258,11 +274,11 @@ PanelWindow {
         id: focusPart
         Island {
             show: Focus.running
-            width: focus.implicitWidth + 28
+            content: focus.implicitWidth
             Row {
                 id: focus
                 anchors.centerIn: parent
-                spacing: 7
+                spacing: bar.near
                 Icon { text: Focus.onBreak ? "󰅶" : "󰔛"; size: bar.iconSize; color: Focus.onBreak ? Theme.tertiary : Theme.secondary; anchors.verticalCenter: parent.verticalCenter }
                 Label { text: Focus.clock; size: bar.px(13); font.bold: true; anchors.verticalCenter: parent.verticalCenter }
             }
@@ -277,11 +293,11 @@ PanelWindow {
         id: trayPart
         Island {
             show: !bar.compact && SystemTray.items.values.length > 0
-            width: tray.implicitWidth + 24
+            content: tray.implicitWidth
             Row {
                 id: tray
                 anchors.centerIn: parent
-                spacing: 10
+                spacing: bar.apart
                 Repeater {
                     model: SystemTray.items
                     MouseArea {
@@ -296,14 +312,17 @@ PanelWindow {
                         }
                         // Tray icons in one light color from the wallpaper: first lift dark icons, then tint.
                         // Two steps, as MultiEffect brightens after it tints. Shades inside a logo stay visible.
+                        // Drawn twice as large and shown at half, so the layers do not cost sharpness.
                         Item {
-                            anchors.centerIn: parent; width: bar.px(16); height: width
+                            anchors.centerIn: parent; width: 2 * bar.px(16); height: width; scale: 0.5
                             layer.enabled: true
+                            layer.smooth: true
                             layer.effect: MultiEffect { colorization: 1; colorizationColor: Theme.secondary }
                             IconImage {
-                                anchors.fill: parent; source: modelData.icon
+                                anchors.fill: parent; source: modelData.icon; mipmap: true
                                 layer.enabled: true
-                                layer.effect: MultiEffect { brightness: 0.65 }
+                                layer.smooth: true
+                                layer.effect: MultiEffect { brightness: 0.4 }
                             }
                         }
                     }
@@ -315,11 +334,11 @@ PanelWindow {
         id: framegenPart
         Island {
             show: Game.open
-            width: framegen.implicitWidth + 24
+            content: framegen.implicitWidth
             Row {
                 id: framegen
                 anchors.centerIn: parent
-                spacing: 7
+                spacing: bar.near
                 Icon { text: "󰓅"; size: bar.iconSize; color: FrameGen.current ? Theme.secondary : Theme.muted; anchors.verticalCenter: parent.verticalCenter }
                 Label { text: FrameGen.label + (Stats.gpu >= 0 ? " · " + Math.round(Stats.gpu * 100) + "%" : ""); size: bar.px(13); font.bold: true; anchors.verticalCenter: parent.verticalCenter }
             }
@@ -329,11 +348,11 @@ PanelWindow {
     Component {
         id: equalizerPart
         Island {
-            width: equalizer.implicitWidth + 24
+            content: equalizer.implicitWidth
             Row {
                 id: equalizer
                 anchors.centerIn: parent
-                spacing: 7
+                spacing: bar.near
                 Icon { text: "󰺢"; size: bar.iconSize; color: Equalizer.on ? Theme.secondary : Theme.muted; anchors.verticalCenter: parent.verticalCenter }
                 Label { text: Equalizer.label; size: bar.px(13); font.bold: true; color: Equalizer.on ? Theme.text : Theme.muted; anchors.verticalCenter: parent.verticalCenter }
             }
@@ -350,7 +369,7 @@ PanelWindow {
         id: awakePart
         Island {
             show: Awake.on
-            width: bar.px(40)
+            content: bar.iconCell
             Icon { anchors.centerIn: parent; text: "󰅶"; size: bar.iconSize; color: Theme.secondary }
             MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: Awake.toggle() }
         }
@@ -360,11 +379,11 @@ PanelWindow {
         Island {
             readonly property bool muted: Audio.source?.audio?.muted ?? false
             show: Audio.listeners.length > 0
-            width: mic.implicitWidth + 24
+            content: mic.implicitWidth
             Row {
                 id: mic
                 anchors.centerIn: parent
-                spacing: 7
+                spacing: bar.near
                 Icon { text: parent.parent.muted ? "󰍭" : "󰍬"; size: bar.iconSize; color: parent.parent.muted ? Theme.muted : Theme.error; anchors.verticalCenter: parent.verticalCenter }
                 Label {
                     visible: !bar.compact
@@ -385,11 +404,11 @@ PanelWindow {
         id: recordPart
         Island {
             show: Recorder.active || Recorder.converting
-            width: rec.implicitWidth + 24
+            content: rec.implicitWidth
             Row {
                 id: rec
                 anchors.centerIn: parent
-                spacing: 7
+                spacing: bar.near
                 Icon { text: "󰑊"; size: bar.iconSize; color: Theme.error; anchors.verticalCenter: parent.verticalCenter }
                 Label { text: Recorder.active ? Recorder.clock : "GIF…"; size: bar.px(13); font.bold: true; anchors.verticalCenter: parent.verticalCenter }
             }
@@ -400,11 +419,11 @@ PanelWindow {
         id: updatesPart
         Island {
             show: Config.s.updatesCheck && Updates.count > 0
-            width: waiting.implicitWidth + 24
+            content: waiting.implicitWidth
             Row {
                 id: waiting
                 anchors.centerIn: parent
-                spacing: 7
+                spacing: bar.near
                 Icon { text: "󰚰"; size: bar.iconSize; color: Theme.secondary; anchors.verticalCenter: parent.verticalCenter }
                 Label { text: Updates.count; size: bar.px(13); font.bold: true; anchors.verticalCenter: parent.verticalCenter }
             }
@@ -420,11 +439,11 @@ PanelWindow {
     Component {
         id: usagePart
         Island {
-            width: usage.implicitWidth + 24
+            content: usage.implicitWidth
             Row {
                 id: usage
                 anchors.centerIn: parent
-                spacing: 7
+                spacing: bar.near
                 // the number is the 5 hour limit, the logo also warns about the week
                 ClaudeLogo { size: bar.px(15); color: AiUsage.color(AiUsage.used, Theme.secondary); anchors.verticalCenter: parent.verticalCenter }
                 readonly property real fiveHour: AiUsage.fiveHour?.used ?? -1
@@ -436,13 +455,13 @@ PanelWindow {
     Component {
         id: petPart
         Island {
-            width: pet.implicitWidth + 24
+            content: pet.implicitWidth
             Component.onCompleted: Stats.pets++
             Component.onDestruction: Stats.pets--
             Row {
                 id: pet
                 anchors.centerIn: parent
-                spacing: 7
+                spacing: bar.near
                 readonly property real load: Math.max(0, Config.s.petSource === "gpu" ? Stats.gpu : Config.s.petSource === "mem" ? Stats.mem : Stats.cpu)
                 Pet { id: runner; load: pet.load; anchors.verticalCenter: parent.verticalCenter }
                 // as wide as two digits, so the bar stays still
@@ -468,8 +487,8 @@ PanelWindow {
         id: statusPart
         Island {
             show: status.width > 0
-            width: status.implicitWidth + 24
-            BarParts { id: status; anchors.centerIn: parent; spacing: 10; names: Config.s.barStatus; kinds: bar.icons }
+            content: status.implicitWidth
+            BarParts { id: status; anchors.centerIn: parent; spacing: bar.apart; names: Config.s.barStatus; kinds: bar.icons }
         }
     }
 

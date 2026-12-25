@@ -23,7 +23,7 @@ Singleton {
     readonly property string side: ["left", "right"].includes(Config.s.dockSide) ? Config.s.dockSide : "bottom"
     readonly property int size: Math.max(20, Math.min(96, Config.s.dockSize))
     readonly property int pad: 8
-    readonly property int edge: Config.s.dockShape === "floating" ? Math.max(0, Config.s.dockEdge) : 0
+    readonly property int edge: Config.s.dockShape === "floating" ? UI.margin(Config.s.dockMargin) : 0
     // it stands above a bar that hides at the same edge
     readonly property bool overBar: shown && side === "bottom" && Theme.barBottom && Config.s.barHide !== "never"
     // what it takes from the screen

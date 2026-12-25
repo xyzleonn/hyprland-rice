@@ -4,9 +4,9 @@ import qs
 
 Scroll {
     id: root
-    Card {
+    Section {
+        title: "New mode"
         width: parent.width
-        Label { text: "A mode opens several apps, each on its workspace"; font.bold: true }
         Label { width: parent.width; wrapMode: Text.Wrap; size: 13; color: Theme.muted; text: "Make an empty mode and add apps to it, or arrange your windows and save those. Start a mode by typing its name in the launcher. Apps that are open already stay where they are." }
         Row {
             width: parent.width; spacing: 8
@@ -27,20 +27,16 @@ Scroll {
     }
     Repeater {
         model: Modes.list.length
-        Card {
+        Section {
+            title: mode.name
             id: card
             required property int index
             readonly property var mode: Modes.list[index] ?? ({ name: "", apps: [] })
             width: parent.width
-            Item {
-                width: parent.width; height: 32
-                Label { height: parent.height; text: card.mode.name; font.bold: true }
-                Row {
-                    anchors.right: parent.right; spacing: 8
-                    Button { text: "Start"; size: 13; implicitHeight: 32; onClicked: Modes.start(card.mode) }
-                    Button { flat: true; icon: "󰩹"; size: 13; implicitHeight: 32; onClicked: Modes.remove(card.mode.name) }
-                }
-            }
+            extra: [
+                Button { text: "Start"; size: 13; implicitHeight: 32; onClicked: Modes.start(card.mode) },
+                Button { flat: true; icon: "󰩹"; size: 13; implicitHeight: 32; onClicked: Modes.remove(card.mode.name) }
+            ]
             Repeater {
                 model: card.mode.apps.length
                 Setting {

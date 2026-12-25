@@ -43,7 +43,8 @@ vom Terminal über Firefox und Discord bis zum Lockscreen.
 - **Launcher** für Apps, offene Fenster, Dateien, Notizen, Einstellungen und Befehle. Rechnet auch mit Einheiten und Währungen,
   stellt Timer und findet Emojis
 - **Einstellungen** mit Suche, statt Configs von Hand zu ändern: Wallpaper, Farben, Monitore, Leiste, Tasten, Autostart,
-  Fensterregeln, Ton, Bluetooth, Nachtlicht und mehr
+  Fensterregeln, Ton, Bluetooth, Nachtlicht und mehr. Abschnitte lassen sich einklappen, und die Suche findet
+  einzelne Einstellungen auch auf Deutsch und mit Tippfehlern, im Launcher genauso
 - **Leiste nach Geschmack:** einzelne Pills, Gruppen, schwebend oder durchgängig von Rand zu Rand, dazu Hintergrund, Rundung,
   Rand, Länge und automatisches Ausblenden. Zwölf fertige Looks liegen unter Settings > Bar
 - **Dock** auf Wunsch, unten, links oder rechts, mit wachsenden Icons und Rechtsklick-Menü. Du schaltest es unter Settings > Dock

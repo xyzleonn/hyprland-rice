@@ -16,7 +16,7 @@ ClippingRectangle {
     }
     readonly property bool full: v.barShape === "full"
     readonly property bool below: Theme.barBottom
-    readonly property int edge: full ? 0 : Math.round(Math.min(16, v.barEdge) / 2.5) + 1
+    readonly property int edge: full ? 0 : Math.round(Math.min(16, UI.margin(v.barMargin)) / 3)
     readonly property int thick: 9
     readonly property color back: v.barFill === "none" ? "transparent" : v.barFill === "tint" ? Qt.tint(Theme.surface, Theme.alpha(Theme.primary, 0.35)) : Theme.alpha(Theme.surface, v.barFill === "solid" ? 1 : 0.8)
 

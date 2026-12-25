@@ -72,7 +72,7 @@ class BarAndDock(unittest.TestCase):
         cls.said = dict(json.loads(x) for x in re.findall(r"SAY(.*?)END", cls.out))
 
     def test_nothing_changes_by_itself(self):
-        self.assertEqual(self.said.get("plain"), ["pills", False, [56, 0, 24], True], self.out)
+        self.assertEqual(self.said.get("plain"), ["pills", False, [60, 0, 24], True], self.out)
 
     def test_looks(self):
         self.assertEqual(self.said.get("looks"), [], self.out)
@@ -80,11 +80,11 @@ class BarAndDock(unittest.TestCase):
         self.assertEqual(self.said["kept"], [40, []])
 
     def test_room_on_the_screen(self):
-        self.assertEqual(self.said.get("bottom"), [48, 68, 24], self.out)
-        self.assertEqual(self.said["left"], [56, 0, 92])
-        self.assertEqual(self.said["hidden"], [56, 0, 24])
+        self.assertEqual(self.said.get("bottom"), [48, 72, 24], self.out)
+        self.assertEqual(self.said["left"], [60, 0, 96])
+        self.assertEqual(self.said["hidden"], [60, 0, 24])
         self.assertEqual(self.said["xp"], [False, 40])
-        self.assertEqual(self.said["above"], [True, 116])
+        self.assertEqual(self.said["above"], [True, 124])
 
     def test_every_theme_has_its_own_switch(self):
         want = {"xpOff": [False, False, 0], "pixel": [True, True, 88], "pixelOff": [False, False, 0], "lantern": True,

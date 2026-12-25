@@ -28,9 +28,9 @@ Scroll {
     Timer { interval: 4000; repeat: true; running: true; onTriggered: if (!list.running) list.running = true }
 
     Label { visible: root.message !== ""; width: parent.width; wrapMode: Text.Wrap; text: root.message; size: 13; color: Theme.error }
-    Card {
+    Section {
+        title: "Connections"
         width: parent.width
-        Label { text: "Connections"; font.bold: true }
         Label { visible: root.saved.length === 0; text: "None found."; size: 13; color: Theme.muted }
         Repeater {
             model: root.saved
@@ -52,11 +52,12 @@ Scroll {
     }
     Repeater {
         model: root.wifi
-        Card {
+        Section {
             id: dev
+            title: "Wi-Fi"
             required property var modelData
             width: root.width
-            Setting { title: "Wi-Fi"; hint: dev.modelData.name; Switch { checked: Networking.wifiEnabled; onToggled: on => Networking.wifiEnabled = on } }
+            Setting { title: "Turn on Wi-Fi"; hint: dev.modelData.name; Switch { checked: Networking.wifiEnabled; onToggled: on => Networking.wifiEnabled = on } }
             Repeater {
                 model: [...dev.modelData.networks.values].sort((a, b) => b.connected - a.connected || b.signalStrength - a.signalStrength)
                 Column {
@@ -74,7 +75,8 @@ Scroll {
             }
         }
     }
-    Card {
+    Section {
+        title: "More"
         width: parent.width
         Setting { title: "More"; hint: "Addresses, DNS and new connections in the terminal."; Button { text: "Open"; size: 13; onClicked: UI.run(["foot", "-a", "rice-tool", "nmtui"]) } }
     }

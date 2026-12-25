@@ -15,14 +15,14 @@ Singleton {
     readonly property string wallpaperDir: home + "/Pictures/Wallpapers"
     readonly property alias s: data
     // Same values as in the adapter below, used by "Reset". Monitors, vrr, wallpapers, widgets,
-    // the city, the equalizer and hubFolded are not here: they are never reset or taken from a profile.
+    // the city, the equalizer, hubFolded and settingsFolded are not here: they are never reset or taken from a profile.
     readonly property var defaults: ({
         theme: "", themeWallpaper: false, rounding: 14, gaps: 5, border: 2, blur: true, animations: true, animSpeed: 100, opacity: 75,
         colorStyle: "scheme-vibrant", dark: true, accent: "", font: "JetBrainsMono Nerd Font", cursorTheme: "", cursorSize: 24,
         barWeather: true, barDate: true, clock24: true, clockSeconds: false, clockFormat: "",
-        barShape: "pills", barFill: "glass", barRound: -1, barBorder: 0, barEdge: 8, barSpacing: 8, barLength: 100, barScale: 100, barDividers: false, barCurves: false,
+        barShape: "pills", barFill: "glass", barRound: -1, barBorder: 0, barMargin: -1, barSpacing: 8, barLength: 100, barScale: 100, barDividers: false, barCurves: false,
         barHide: "never", barScreens: "all", barLogo: "󰣇",
-        dockShow: false, dockThemes: ({}), dockSide: "bottom", dockShape: "floating", dockFill: "glass", dockRound: -1, dockBorder: 0, dockEdge: 8, dockSize: 44, dockSpacing: 6, dockZoom: 130,
+        dockShow: false, dockThemes: ({}), dockSide: "bottom", dockShape: "floating", dockFill: "glass", dockRound: -1, dockBorder: 0, dockMargin: -1, dockSize: 44, dockSpacing: 6, dockZoom: 130,
         dockHide: "never", dockScreens: "all", dockMarks: "dots", dockIcons: "color", dockOpen: true, dockNames: true, dockLauncher: true,
         borderStyle: "gradient", windowShadow: "soft", dimInactive: 0, windowAnim: "pop", spaceAnim: "slidefade", toastPlace: "right",
         barBottom: false, barHeight: 34, workspaceStyle: "dots", workspaceAlways: 0, workspacePlus: false, workspaceOwn: "󰋜 󰖟 󰅩 󰉋 󰝚", barLeft: ["launcher", "workspaces", "title"], barCenter: ["clock"],
@@ -174,7 +174,7 @@ Singleton {
             property string barFill: "glass"
             property int barRound: -1 // -1: like windows
             property int barBorder: 0
-            property int barEdge: 8 // room to the edge of the screen
+            property int barMargin: -1 // room to the edge of the screen, -1: like windows
             property int barSpacing: 8
             property int barLength: 100 // percent of the screen
             property int barScale: 100 // text and icons, percent
@@ -192,7 +192,7 @@ Singleton {
             property string dockFill: "glass"
             property int dockRound: -1
             property int dockBorder: 0
-            property int dockEdge: 8
+            property int dockMargin: -1
             property int dockSize: 44
             property int dockSpacing: 6
             property int dockZoom: 130 // percent, under the mouse
@@ -216,6 +216,8 @@ Singleton {
             property bool clockSeconds: false
             // closed sections of the dashboard: sound, usage, notifications
             property var hubFolded: []
+            // closed sections of the settings: "page/title", see Section.qml
+            property var settingsFolded: []
             // the pet, see Pets.qml. petSource: cpu, gpu, mem
             property string petKind: "cat"
             property string petColor: "theme"

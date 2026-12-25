@@ -23,9 +23,9 @@ Item {
     Label { id: warn; anchors { top: search.bottom; topMargin: visible ? 8 : 0 } width: parent.width; height: visible ? implicitHeight : 0; visible: root.note !== ""; text: root.note; size: 13; color: Theme.error; wrapMode: Text.Wrap }
     Scroll {
         anchors { left: parent.left; right: parent.right; top: warn.bottom; topMargin: 12; bottom: parent.bottom }
-        Card {
+        Section {
+            title: "Your own"
             width: parent.width
-            Label { text: "Your own"; font.bold: true; color: Theme.primary }
             Label { visible: Config.s.customBinds.length === 0; width: parent.width; text: "Keys that start an app or run a command."; size: 13; color: Theme.muted }
             Repeater {
                 model: Config.s.customBinds.length
@@ -60,12 +60,12 @@ Item {
         }
         Repeater {
             model: root.groups
-            Card {
+            Section {
+                title: modelData.name; forced: search.text !== ""
                 id: group
                 required property var modelData
                 width: parent.width
                 spacing: 4
-                Label { text: group.modelData.name; font.bold: true; color: Theme.primary }
                 Repeater {
                     model: group.modelData.rows
                     Item {

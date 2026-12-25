@@ -9,21 +9,22 @@ Scroll {
         AppField { width: 320; text: Config.s[def.key]; onPicked: cmd => { if (cmd) Config.set(def.key, cmd); else text = Config.s[def.key]; } }
     }
     component Line: Row { property alias text: name.text; spacing: 10; Label { id: name; width: 90; height: 30; size: 13; color: Theme.muted } }
-    Card {
+    Section {
+        title: "Default apps"
         width: parent.width
-        Label { text: "Default apps"; font.bold: true }
         Default { title: "Terminal"; hint: "Super + Enter"; key: "terminal" }
         Default { title: "Browser"; hint: "Super + B, and links from other apps"; key: "browser" }
         Default { title: "Files"; hint: "Super + E, and folders from other apps"; key: "files" }
     }
-    Card {
+    Section {
+        title: "Last session"
         width: parent.width
         SettingSwitch { title: "Open the last session again"; hint: "After login your apps come back on their workspaces, terminals in their folders. Games stay closed. What was open inside an app is up to the app."; key: "restoreSession" }
         Setting { visible: Session.last.length > 0; title: "Last session"; hint: Session.last.map(a => Modes.title(a)).join(", "); Button { text: "Open now"; size: 13; onClicked: Session.open() } }
     }
-    Card {
+    Section {
+        title: "Start with the desktop"
         width: parent.width
-        Label { text: "Start with the desktop"; font.bold: true }
         Label { visible: Config.s.autostart.length === 0; text: "Nothing yet. Bar, wallpaper and clipboard always start."; size: 13; color: Theme.muted }
         Repeater {
             model: Config.s.autostart.length
@@ -79,9 +80,9 @@ Scroll {
     }
     Label { width: parent.width; wrapMode: Text.Wrap; size: 13; color: Theme.muted; text: "Tiled apps on the same workspace stand in the order of this list, from the left, on an upright monitor from the top. Hidden ones come with Super + X or from the launcher. Changes count from the next login, or right away with this button." }
     Button { icon: "󰐊"; text: "Start and arrange now"; size: 13; enabled: Config.s.autostart.some(a => a.on); onClicked: { Config.flush(); UI.run([Config.scripts + "modes", "arrange"]); } }
-    Card {
+    Section {
+        title: "Drop-down apps"
         width: parent.width
-        Label { text: "Drop-down apps"; font.bold: true }
         Label { width: parent.width; wrapMode: Text.Wrap; size: 13; color: Theme.muted; text: "Come down over everything with their own key and go away with the same one, like the terminal on Super + S. They keep running." }
         Label { visible: root.note !== ""; width: parent.width; wrapMode: Text.Wrap; size: 13; color: Theme.error; text: root.note }
         Repeater {
