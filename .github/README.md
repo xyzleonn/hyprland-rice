@@ -1,43 +1,87 @@
-# hyprland-rice
+<div align="center">
 
-A complete desktop for CachyOS: Hyprland for the windows, and bar, launcher, panels and settings built with
-[Quickshell](https://quickshell.org). The colors come from your wallpaper, from the terminal to Firefox, Discord and the lock screen.
-Nearly everything can be changed in a settings window.
+<img src="assets/banner.png" alt="hyprland-rice: ein fertiger Desktop für CachyOS mit Hyprland und eigener Oberfläche" width="1000">
 
-<p align="center">
-  <img src="assets/desktop.jpg" width="1000" alt="Desktop at dusk with a slim bar and widgets for clock, weather, system and to-dos">
-</p>
-<p align="center">
-  <img src="assets/laternenlicht.jpg" width="49%" alt="Theme Laternenlicht: a blue hall at night, a big clock, lanterns as workspaces">
-  <img src="assets/blumenwiese.jpg" width="49%" alt="Theme Blumenwiese: pixel landscape with a hotbar, hearts for free memory and a clock">
-</p>
-<p align="center">
-  <img src="assets/kawaii-xp.jpg" width="49%" alt="Theme Kawaii XP with taskbar and start menu">
-  <img src="assets/settings.png" width="49%" alt="Settings window, page Appearance">
-</p>
-<p align="center">
-  <img src="assets/launcher.png" width="49%" alt="Launcher with results from settings, commands and files">
-  <img src="assets/dashboard.png" width="24%" alt="Dashboard with quick switches, media, system load and to-dos">
+[**Einrichten ↓**](#einrichten) · [**Tasten ↓**](#tasten)
+
+<p>
+  <img src="https://img.shields.io/badge/CachyOS-0e1521?style=flat-square&logo=archlinux&logoColor=white" alt="CachyOS">
+  <img src="https://img.shields.io/badge/Hyprland-0e1521?style=flat-square&logo=hyprland&logoColor=white" alt="Hyprland">
+  <img src="https://img.shields.io/badge/Quickshell-0e1521?style=flat-square&logo=qt&logoColor=white" alt="Quickshell">
+  <img src="https://img.shields.io/badge/Lua-0e1521?style=flat-square&logo=lua&logoColor=white" alt="Lua">
+  <img src="https://img.shields.io/badge/Wayland-0e1521?style=flat-square&logo=wayland&logoColor=white" alt="Wayland">
+  <img src="https://img.shields.io/badge/License-MIT-0e1521?style=flat-square" alt="MIT">
 </p>
 
-## What you get
+</div>
 
-- **Launcher** for apps, open windows, files, notes, settings and commands. It also calculates, converts units and currencies, sets timers and finds emoji
-- **Settings** with search: wallpaper, colors, displays, bar, shortcuts, autostart, window rules, sound, Bluetooth, night light and more
-- **Themes**: your wallpaper's colors, or Retro, Kawaii XP, Laternenlicht and Blumenwiese. [Make your own](../rice/docs/themes.md)
-- **Panels** for notifications, calendar and weather, sound with a 10 band equalizer, media, clipboard and a dashboard
-- **Workspaces** 1 to 10 on each monitor, with an overview, tabs, drop-down apps and a scratchpad terminal
-- **Tools**: screenshots with preview and text recognition, screen recording, replay clips, notes, to-dos, focus timer
-- **Work modes** and session restore, which put your apps back on their workspaces
-- **Lock screen, login screen and password prompt** in the same style, and an optional boot screen
-- **Optional**: usage limits of Claude Code, Codex and Antigravity in the bar, asking Claude from the launcher, a GitHub heatmap, frame generation with lsfg-vk
+Ein fertiger Desktop für CachyOS, den du nach deinem Geschmack einstellst. Hyprland verwaltet die Fenster, Leiste, Launcher,
+Menüs und Einstellungen sind selbst gebaut mit [Quickshell](https://quickshell.org). Die Farben kommen aus deinem Wallpaper,
+vom Terminal über Firefox und Discord bis zum Lockscreen.
 
-## Install
+<p align="center">
+  <img src="assets/desktop.jpg" width="1000" alt="Desktop in der Dämmerung mit Leiste und Widgets für Uhr, Wetter, Auslastung und To-dos">
+</p>
 
-Made for a **fresh CachyOS without a desktop**. Other Arch systems are untested, some packages come from the CachyOS repositories.
+<p align="center">
+  <img src="assets/laternenlicht.jpg" width="49%" alt="Theme Laternenlicht: blaue Halle bei Nacht, große Uhr, Laternen als Workspaces">
+  <img src="assets/blumenwiese.jpg" width="49%" alt="Theme Blumenwiese: Pixel-Landschaft mit Hotbar, Herzen für freien Speicher und Uhr">
+</p>
 
-The files live in `~/.config`, tracked by a Git repository outside of it. **The checkout replaces configs of the same name**, so the
-first line makes a copy.
+<p align="center">
+  <img src="assets/kawaii-xp.jpg" width="49%" alt="Theme Kawaii XP mit Taskleiste und Startmenü">
+  <img src="assets/settings.png" width="49%" alt="Einstellungen: Theme, Farben, Akzentfarbe und Transparenz">
+</p>
+
+<p align="center">
+  <img src="assets/launcher.png" width="49%" alt="Launcher mit Treffern aus Einstellungen, Befehlen und Dateien">
+  <img src="assets/dashboard.png" width="24%" alt="Dashboard mit Schnellschaltern, Medien, Auslastung und To-dos">
+</p>
+
+## Was es kann
+
+- **Launcher** für Apps, offene Fenster, Dateien, Notizen, Einstellungen und Befehle. Rechnet auch mit Einheiten und Währungen,
+  stellt Timer und findet Emojis
+- **Einstellungen** mit Suche, statt Configs von Hand zu ändern: Wallpaper, Farben, Monitore, Leiste, Tasten, Autostart,
+  Fensterregeln, Ton, Bluetooth, Nachtlicht und mehr
+- **Themes:** die Farben deines Wallpapers oder Retro, Kawaii XP, Laternenlicht und Blumenwiese.
+  [Eigene](../rice/docs/themes.md) sind eine Datei
+- **Panels** für Benachrichtigungen, Kalender und Wetter, Ton mit Equalizer, Medien und Zwischenablage, dazu ein Dashboard
+- **Workspaces:** 1 bis 10 je Monitor, mit Übersicht, Tabs, Aufklapp-Apps und einem Terminal, das über allem aufgeht
+- **Werkzeuge:** Screenshots mit Vorschau und Texterkennung, Bildschirmaufnahme, Clips, Notizen, To-dos und Fokus-Timer
+- **Arbeitsmodi und letzte Sitzung** bringen deine Apps zurück auf ihre Workspaces
+- **Login-, Lockscreen und Passwortfenster** im selben Stil, auf Wunsch auch der Bootscreen
+- **Auf Wunsch:** Limits von Claude Code, Codex und Antigravity in der Leiste, Claude im Launcher fragen, GitHub-Heatmap,
+  Frame Generation mit lsfg-vk
+
+## Tasten
+
+`Super` + `/` zeigt alle, ändern kannst du sie unter Settings > Shortcuts.
+
+| Taste | Aktion |
+|---|---|
+| `Super` + `Leertaste` | Launcher |
+| `Super` + `Enter`, `B`, `E` | Terminal, Browser, Dateien |
+| `Super` + `,` | Einstellungen |
+| `Super` + `D` | Dashboard |
+| `Super` + `W` | Wallpaper wählen, mit `Strg` Theme oder Profil |
+| `Super` + `1` bis `0` | Workspace, mit `Shift` das Fenster dorthin |
+| `Super` + `Tab` | Alle Workspaces mit ihren Fenstern |
+| `Alt` + `Tab` | Fenster wechseln |
+| `Super` + Pfeile | Fokus bewegen, mit `Shift` das Fenster |
+| `Super` + `Q`, `F`, `T` | Schließen, Vollbild, schwebend |
+| `Super` + `S` | Terminal, das über allem aufklappt |
+| `Super` + `V` | Zwischenablage |
+| `Super` + `P` | Bereich als Screenshot kopieren, mit `Shift` mehr Auswahl |
+| `Super` + `Esc` | Sperren |
+
+## Einrichten
+
+Gedacht für ein **frisches CachyOS ohne Desktop**. Andere Arch-Systeme sind ungetestet, einige Pakete kommen aus den Quellen
+von CachyOS.
+
+Die Dateien liegen in `~/.config`, das Repo selbst daneben. **Der Checkout überschreibt gleichnamige Configs**, deshalb legt die
+erste Zeile eine Kopie an.
 
 ```bash
 [ ! -d ~/.config ] || cp -a ~/.config ~/.config.before-rice
@@ -57,76 +101,60 @@ chmod +x ~/.local/bin/rice-git
 ~/.config/rice/setup
 ```
 
-Then restart. [`rice/setup`](../rice/setup) is safe to run again. It
+Danach den PC neu starten. [`rice/setup`](../rice/setup) kannst du gefahrlos noch einmal starten. Es
 
-- updates the system and installs [`rice/packages.txt`](../rice/packages.txt), plus spicetify if you have `yay`,
-- sets up greetd as login screen, unless another one is already there,
-- takes over your keyboard layout and picks a wallpaper from `~/Pictures/Wallpapers`, or one that comes with the system,
-- colors Firefox, and adds a status line to Claude Code and Antigravity if they are installed and have none. The usage limits come from there.
+- aktualisiert das System und installiert [`rice/packages.txt`](../rice/packages.txt), mit `yay` auch spicetify für Spotify
+- richtet greetd als Login-Screen ein, falls noch keiner da ist
+- übernimmt dein Tastaturlayout und nimmt ein Bild aus `~/Pictures/Wallpapers` oder eins vom System
+- färbt Firefox und trägt bei Claude Code und Antigravity eine Statuszeile ein, falls sie installiert sind und keine haben.
+  Daher kommen die Limits
 
-After the first login, open the settings with `Super` + `,` to arrange your monitors and to set the city for the weather.
+Nach dem ersten Login öffnest du mit `Super` + `,` die Einstellungen, ordnest deine Monitore und wählst die Stadt fürs Wetter.
 
-**Boot screen**, if you like it. `undo` takes it back:
+Der Bootscreen kommt extra dazu:
 
 ```bash
-sudo ~/.config/rice/system/install
+sudo ~/.config/rice/system/install        # einrichten
+sudo ~/.config/rice/system/install undo   # zurück zum alten Stand
 ```
 
-<img src="assets/boot.gif" width="260" alt="Boot screen: a steaming bowl of rice">
+<img src="assets/boot.gif" width="260" alt="Bootscreen: eine dampfende Schüssel Reis">
 
-**Title bars** for Kawaii XP come from a Hyprland plugin that is built once by hand:
+Die Titelleisten von Kawaii XP kommen von einem Hyprland-Plugin, das du einmal von Hand baust:
 
 ```bash
 ~/.config/rice/hyprbars/build
 ```
 
-## Keys
+## Updates und eigene Änderungen
 
-`Super` + `/` shows all of them, and Settings > Shortcuts changes them.
+Unter Settings > System siehst du, was neu ist. Das Update überschreibt keine Dateien, die du geändert hast, und lässt sich
+rückgängig machen.
 
-| Keys | |
-|---|---|
-| `Super` + `Space` | Launcher |
-| `Super` + `Enter` / `B` / `E` | Terminal, browser, files |
-| `Super` + `,` | Settings |
-| `Super` + `D` | Dashboard |
-| `Super` + `W` | Pick a wallpaper, with `Ctrl` a theme or profile |
-| `Super` + `1` to `0` | Workspace, with `Shift` send the window there |
-| `Super` + `Tab` | All workspaces |
-| `Alt` + `Tab` | Switch windows |
-| `Super` + arrows | Move the focus, with `Shift` the window |
-| `Super` + `Q` / `F` / `T` | Close, fullscreen, float |
-| `Super` + `S` | Drop-down terminal |
-| `Super` + `V` | Clipboard history |
-| `Super` + `P` | Copy a part of the screen, with `Shift` more choices |
-| `Super` + `Esc` | Lock |
+Deine Einstellungen stehen in `rice/settings.json` und bleiben aus Git draußen, genau wie Profile, Wallpaper, Notizen und
+Kalender. „Save to GitHub“ sichert Änderungen an den Configs. Dafür brauchst du einen eigenen Fork und klonst den.
 
-## Updates and your own changes
-
-Settings > System looks for new versions, shows what is new and never overwrites files you changed. It can also go back.
-
-What you set in the settings window is in `rice/settings.json` and stays out of Git, as do profiles, wallpapers, notes and calendars.
-"Save to GitHub" pushes changes to the config files. For that, fork this repository and clone your fork instead.
-
-## Good to know
-
-- NVIDIA and an invisible cursor: change `no_hardware_cursors` from 2 to 1 in `hypr/hyprland.lua`.
-- Weather comes from Open-Meteo, exchange rates from the ECB. Lyrics from lrclib.net are off until you switch them on.
-- Public holidays are built in for Germany only and off by default. For other countries add an iCal link.
-- Clips need `gpu-screen-recorder`, frame generation needs Lossless Scaling from Steam.
-- The interface is in English.
-
-## Where things are
+## Wie es gebaut ist
 
 ```text
-hypr/         Hyprland in Lua, lock screen, scripts
-quickshell/   bar, panels, settings
-matugen/      templates that turn the wallpaper into colors
-rice/         setup, themes, fonts, login and boot screen, tests
+hypr/         Hyprland in Lua, Lockscreen, Skripte
+quickshell/   Leiste, Menüs, Einstellungen
+matugen/      Vorlagen, die aus dem Wallpaper Farben machen
+rice/setup    Einrichtung mit Paketliste
+rice/themes/  Themes, eine Datei pro Theme
+rice/system/  Boot- und Login-Screen mit Installer
+rice/tests/   Tests, rice/test startet alle, auch vor jedem Commit
 ```
 
-`~/.config/rice/test` runs the tests, also before every commit.
+## Grenzen
 
-## License
+- Die Oberfläche ist auf Englisch.
+- Feiertage gibt es nur für Deutschland, und sie sind aus, bis du sie einschaltest. Für andere Länder nimmst du einen iCal-Link.
+- Das Wetter kommt von Open-Meteo, Wechselkurse von der EZB. Songtexte von lrclib.net sind aus, bis du sie einschaltest.
+- Clips brauchen `gpu-screen-recorder`, Frame Generation braucht Lossless Scaling aus Steam.
+- Unsichtbarer Mauszeiger mit NVIDIA: in `hypr/hyprland.lua` bei `no_hardware_cursors` die 2 durch eine 1 ersetzen.
 
-[MIT](../LICENSE). Fonts, the running cat and a patch for hyprbars come from others, see [THIRD_PARTY.md](THIRD_PARTY.md).
+## Lizenz
+
+[MIT](../LICENSE). Schriften, die laufende Katze und der Patch für hyprbars stammen von anderen, siehe
+[THIRD_PARTY.md](THIRD_PARTY.md).

@@ -1,23 +1,24 @@
-# Making a theme
+# Ein eigenes Theme
 
-A theme is one file, `rice/themes/ID.json`. It shows up under Settings > Appearance. Its settings lie on top of yours and
-never change them, so switching the theme off brings back the old look exactly. A missing or broken file counts as no theme.
+Ein Theme ist eine Datei, `rice/themes/ID.json`, und steht danach unter Settings > Appearance. Seine Werte liegen über deinen
+Einstellungen und ändern sie nie. Schaltest du es aus, ist der alte Look genau wieder da. Eine fehlende oder kaputte Datei
+zählt als kein Theme.
 
-| Key | What it does |
+| Schlüssel | Wirkung |
 |---|---|
-| `name`, `hint` | Name and description in the settings |
-| `settings` | `rounding`, `gaps`, `border`, `opacity`, `blur`, `font`, `accent`, `colorStyle`, `barBottom`, `dark`, `workspaceStyle`. Anything else is ignored |
-| `gloss` | Shiny controls |
-| `shadow` | 0 to 1, behind panels |
-| `maxRound` | Most rounding of small parts such as knobs, in px |
-| `xp` | Taskbar, start menu and title bars |
-| `style` | `lantern` or `pixel`, for the shapes of Laternenlicht and Blumenwiese |
-| `wallpaper`, `wallpaperTall` | Pictures in `rice/wallpapers/`, the second one for monitors in portrait |
-| `colors` | `surface`, `raised`, `high`, `text`, `muted`, `outline`, `primary`, `ink`, `secondary`, `tertiary`, `error`, as `#rrggbb` |
-| `terminal` | Colors by their names in `foot/colors.ini` |
-| `textScale` | For fonts that run small |
+| `name`, `hint` | Name und Beschreibung in den Einstellungen |
+| `settings` | `rounding`, `gaps`, `border`, `opacity`, `blur`, `font`, `accent`, `colorStyle`, `barBottom`, `dark`, `workspaceStyle`. Alles andere wird ignoriert |
+| `gloss` | glänzende Bedienelemente |
+| `shadow` | 0 bis 1, hinter Panels |
+| `maxRound` | größte Rundung kleiner Teile wie Regler, in px |
+| `xp` | Taskleiste, Startmenü und Titelleisten |
+| `style` | `lantern` oder `pixel`, für die Formen von Laternenlicht und Blumenwiese |
+| `wallpaper`, `wallpaperTall` | Bilder in `rice/wallpapers/`, das zweite für Monitore im Hochformat |
+| `colors` | `surface`, `raised`, `high`, `text`, `muted`, `outline`, `primary`, `ink`, `secondary`, `tertiary`, `error`, als `#rrggbb` |
+| `terminal` | Farben mit ihren Namen aus `foot/colors.ini` |
+| `textScale` | für Schriften, die klein ausfallen |
 
-Without `colors` everything follows the wallpaper. With them, matugen makes a full set from `primary` and the named ones replace
-theirs, so GTK, Firefox and the rest match too. The tests check that text stays readable (contrast 4.5).
+Ohne `colors` folgt alles dem Wallpaper. Mit `colors` macht matugen aus `primary` einen vollen Satz, und die genannten Farben
+ersetzen seine. So passen auch GTK und Firefox. Die Tests prüfen, dass Text lesbar bleibt (Kontrast 4,5).
 
-Themes are read in three places: `quickshell/Theme.qml`, `hypr/settings.lua` and `hypr/scripts/look`.
+Gelesen werden Themes in `quickshell/Theme.qml`, `hypr/settings.lua` und `hypr/scripts/look`.
