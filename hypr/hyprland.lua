@@ -11,6 +11,7 @@ local terminal = s.terminal
 local browser  = s.browser
 local scripts  = "~/.config/hypr/scripts/"
 local shell    = "qs ipc call ui "
+local blood    = "~/.local/bin/rice-shell " -- the new shell, see shell/. Without it the old launcher opens.
 
 -- Game mode: the shell creates this file while a game is open, see quickshell/Game.qml.
 local marker = io.open((os.getenv("XDG_RUNTIME_DIR") or "") .. "/rice-game")
@@ -113,11 +114,12 @@ hl.animation({ leaf = "layers",           enabled = true, speed = 2.5 * slow, be
 hl.animation({ leaf = "border",           enabled = true, speed = 5 * slow,   bezier = "smooth" })
 
 -- Only the panels themselves are blurred, not the empty space around them.
-for _, name in ipairs({ "bar", "dock", "panel", "toast", "osd", "prompt" }) do
+for _, name in ipairs({ "bar", "dock", "panel", "toast", "osd", "prompt", "launcher" }) do
     hl.layer_rule({ name = "blur-" .. name, match = { namespace = "rice-" .. name }, blur = true, ignore_alpha = 0.25 })
 end
 hl.layer_rule({ name = "blur-blood-bar", match = { namespace = "^rice-bar-\\d+-\\d+$" }, blur = true, ignore_alpha = 0.25 })
 hl.layer_rule({ name = "panel-anim", match = { namespace = "rice-panel" }, no_anim = true })
+hl.layer_rule({ name = "launcher-anim", match = { namespace = "rice-launcher" }, no_anim = true })
 hl.layer_rule({ name = "wallpaper-anim", match = { namespace = "rice-wallpaper" }, no_anim = true })
 
 ---- Window rules ----
@@ -178,8 +180,8 @@ end
 local function run(keys, cmd, desc, flags) act(keys, hl.dsp.exec_cmd(cmd), desc, flags) end
 
 run(mod .. " + Return",    terminal,                    "Apps: Terminal")
-run(mod .. " + Space",     shell .. "toggle launcher",  "Apps: Launch an app")
-run(mod .. " + SHIFT + Space", shell .. "launcher files", "Apps: Search files")
+run(mod .. " + Space",     blood .. "launcher || " .. shell .. "toggle launcher", "Apps: Launch an app")
+run(mod .. " + SHIFT + Space", blood .. "launcher files || " .. shell .. "launcher files", "Apps: Search files")
 run(mod .. " + B",         browser,                     "Apps: Browser")
 run(mod .. " + E",         s.files,                     "Apps: Files")
 

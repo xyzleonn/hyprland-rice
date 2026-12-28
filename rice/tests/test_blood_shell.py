@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """scripts/blood-shell and scripts/restart-shell, with stand-ins for the programs they start."""
-import os, subprocess, tempfile, time, unittest
+import os, re, subprocess, tempfile, time, unittest
 from pathlib import Path
 
 SCRIPTS = Path(__file__).resolve().parents[2] / "hypr/scripts"
@@ -71,6 +71,26 @@ class BloodShell(unittest.TestCase):
         subprocess.run([str(SCRIPTS / "restart-shell")], env={**self.env, "RICE_BLOOD_BAR": "1"}, timeout=10)
         self.assertIn("-x rice-shell", " ".join(self.lines("killed")))
         self.assertEqual(self.lines("qs"), ["bar="])
+
+    def test_launcher_keys(self):
+        """The new launcher if the shell answers, else the old one."""
+        config = (SCRIPTS.parent / "hyprland.lua").read_text()
+        start = dict(re.findall(r'^local (\w+)\s*= "(.*?)"', config, re.M))
+        for name, old, new in (("Apps: Launch an app", "ipc call ui toggle launcher", "launcher"), ("Apps: Search files", "ipc call ui launcher files", "launcher files")):
+            line = next(l for l in config.splitlines() if f'"{name}"' in l)
+            parts = re.search(r'run\(mod \.\. "[^"]*",\s*(.*?),\s*"Apps: ', line).group(1).split(" .. ")
+            command = "".join(p[1:-1] if p[0] == '"' else start[p] for p in parts)
+            self.program("bin/qs", 'echo "$@" >> "$HOME/qs"')
+            for end, asked in (("exit 0", []), ("exit 1", [old]), (None, [old])):
+                for f in ("qs", "asked"):
+                    (self.home / f).unlink(missing_ok=True)
+                if end:
+                    self.program(".local/bin/rice-shell", f'echo "$@" >> "$HOME/asked"\n{end}')
+                else:
+                    (self.home / ".local/bin/rice-shell").unlink()
+                subprocess.run(["sh", "-c", command], env=self.env, timeout=5, stderr=subprocess.DEVNULL)
+                self.assertEqual(self.lines("qs"), asked, name)
+                self.assertEqual(self.lines("asked"), [new] if end else [])
 
 
 if __name__ == "__main__":

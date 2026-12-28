@@ -19,7 +19,7 @@ fn row_view(l: Launcher, at: u64, mut v: ui.View<Key>) {
     let here = at == l.chosen
     let look = l.look
     let ink = if here { look.ink } else { look.text }
-    let quiet = if here { look.ink.with_alpha(0.75) } else { look.muted }
+    let quiet = if here { look.ink.with_alpha(0.9) } else { look.muted }
     let plate = v.style(ui.Style { radius: 10.0, bg: if here { .Some(look.primary) } else { .None }, hover_bg: if here { .Some(look.primary) } else { .Some(look.raised) } })
     let words = v.style(ui.Style { color: .Some(ink), font: text_font(), text_align: .Some(.Left) })
     let less = v.style(ui.Style { color: .Some(quiet), font: small_font(), text_align: .Some(.Right) })
@@ -55,7 +55,7 @@ pub fn draw_launcher(l: Launcher, mut v: ui.View<Key>) {
     let line = v.style(ui.Style { bg: .Some(look.raised) })
     let head = v.style(ui.Style { color: .Some(look.muted), font: small_font(), text_align: .Some(.Left) })
     let sign = v.style(ui.Style { color: .Some(look.muted), font: big_icon_font() })
-    let typed = v.style(ui.Style { color: .Some(look.text), font: field_font(), caret_ink: .Some(look.primary) })
+    let typed = v.style(ui.Style { color: .Some(look.text), font: field_font(), caret_ink: .Some(look.primary), radius: 10.0, bg: .Some(look.surface.with_alpha(0.01)) })
     let above = v.height() / 5.0
 
     v.stack("all", ui.Box { w: .Fill, h: .Fill }) { mut v =>

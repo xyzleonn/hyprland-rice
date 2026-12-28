@@ -31,6 +31,9 @@ class BloodLauncher(ShellTest):
         data = self.home / ".local/share"
         for folder in ("applications", "pixmaps"):
             (data / folder).mkdir(parents=True)
+        fonts = Path.home() / ".local/share/fonts"
+        if fonts.is_dir():
+            (data / "fonts").symlink_to(fonts)
         (data / "pixmaps/broken.png").write_bytes(b"\x89PNG\r\n\x1a\n" + b"nonsense" * 50)
         for name in ("Abacus", "Madeup", "Zebra"):
             (data / f"applications/{name.lower()}.desktop").write_text(APP.format(name=name, exec=self.bin / "madeup", icon="broken"))

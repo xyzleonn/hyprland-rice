@@ -24,7 +24,7 @@ rm ~/.local/bin/rice-shell
 pkill -x rice-shell; ~/.local/bin/rice-shell
 ```
 
-Tests, from the repository root. The second one opens the bar on a hidden Sway and needs `sway`, `grim` and `shell/build --no-install`:
+Tests, from the repository root. The last two open the bar and the launcher on a hidden Sway and need `sway`, `grim`, `wtype`, `fd` and `shell/build --no-install`:
 
 ```bash
 (cd shell && blood test bar)
@@ -34,9 +34,28 @@ Tests, from the repository root. The second one opens the bar on a hidden Sway a
 python3 -B rice/tests/test_blood_bar.py
 ```
 
+```bash
+python3 -B rice/tests/test_blood_launcher.py
+```
+
 Known gap: Blood's UI library cannot draw emoji, and draws Chinese, Japanese and Korean as empty boxes. Emoji are left out of titles and network names.
 
 `shell/vendor/` holds a pinned copy of Blood's UI library, see the README there.
+
+## The launcher
+
+Super + Space opens it, Super + Shift + Space opens it for files only. If the new shell does not run, the old launcher opens instead.
+
+It finds apps, open windows, files and folders in your home, and does sums, units, currencies, dates and times. Apps you started last are on top.
+
+| Key | |
+|---|---|
+| Up, Down, Tab, Shift + Tab, Page Up, Page Down, wheel | choose |
+| Enter | open the app or file, go to the window, copy the result |
+| Ctrl + Enter | open the folder a file is in |
+| Escape, click outside | close |
+
+What the old one did and this one does not: settings, commands, notes, to-dos, timers, calendar, web search, quitting programs, and showing files changed lately before you type.
 
 ## Calculator
 
