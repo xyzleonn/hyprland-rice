@@ -1,0 +1,71 @@
+namespace bar
+
+const HOME: str = "/home/me"
+
+fn listing(paths: Vec<str>) -> Vec<u8> {
+    let out = std.bytes.Bytes.new()
+    for p in paths { out.push_str(p); out.push_byte(0u8) }
+    std.bytes.Bytes.into_vec(move out)
+}
+
+fn hit_names(paths: Vec<str>, q: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for h in read_hits(listing(paths), HOME, q, 80) { out.push(h.name.clone()) }
+    out
+}
+
+test "which files fit, best first" {
+    let paths: Vec<str> = ["$HOME/old/my-invoice-2024.pdf", "$HOME/inv/", "$HOME/invoice-2024.pdf", "$HOME/2024/invite.txt", "$HOME/other.txt"]
+    assert hit_names(paths, "inv 24") == ["invoice-2024.pdf", "my-invoice-2024.pdf", "invite.txt"]
+    assert hit_names(paths, "INV") == ["inv", "invoice-2024.pdf", "invite.txt", "my-invoice-2024.pdf"]
+    assert hit_names(paths, "2024/inv") == ["invite.txt"]
+    assert hit_names(paths, "$HOME/inv") == ["inv", "invoice-2024.pdf"]
+    assert hit_names(paths, "*.pdf") == ["invoice-2024.pdf", "my-invoice-2024.pdf"]
+    assert hit_names(paths, " ").is_empty()
+}
+
+test "a hit" {
+    let h = read_hits(listing(["$HOME/a/b/", "/etc"]), HOME, "b", 80)
+    assert h == [Hit { path: "$HOME/a/b", name: "b", folder: "~/a", dir: true }]
+    assert read_hits(listing(["/etc"]), HOME, "etc", 80)[0].folder == "/"
+    assert read_hits(listing(["$HOME/x1", "$HOME/x2", "$HOME/x3"]), HOME, "x", 2).len() == 2
+}
+
+test "odd names" {
+    let odd: Vec<str> = ["$HOME/x\ny", "$HOME/-x 'q\" $$z", "$HOME/größe x"]
+    let got = hit_names(odd, "x")
+    assert got.len() == 3 && got.contains("x\ny") && got.contains("-x 'q\" $$z") && got.contains("größe x")
+    assert hit_names(odd, "GRÖSSE").is_empty()
+    assert hit_names(odd, "öße").len() == 1
+    let raw = listing(["$HOME/x1"])
+    raw.push(0x78u8)
+    raw.push(0xffu8)
+    raw.push(0u8)
+    for b in listing(["$HOME/x2"]) { raw.push(b) }
+    assert read_hits(raw, HOME, "x", 80).len() == 2
+}
+
+test "what fd is asked" {
+    let w = fd_words(HOME, "--exec rm")
+    let at = place_in(w, "--")
+    assert w[0] == "fd" && at == w.len() - 3
+    assert w[at + 1] == "\\-\\-exec|rm" && w[at + 2] == HOME
+    assert !w.contains("--hidden")
+    assert fd_words(HOME, ".config").contains("--hidden")
+    assert fd_words(HOME, "~/.ssh/x").contains("--hidden")
+    assert !fd_words(HOME, "a .pdf").contains("--hidden")
+    assert fd_words(HOME, "  ").is_empty()
+}
+
+test "many hits are quick" {
+    provide { std.sys.Host } {
+        let many: Vec<str> = []
+        for i in 0..20_000u64 { many.push("$HOME/projects/some-folder/${i % 97}/file-number-$i.txt") }
+        let raw = listing(many)
+        let began = std.sys.Clock.now()
+        assert read_hits(raw, HOME, "file 77", 80).len() == 80
+        let took = (std.sys.Clock.now() - began) / 1_000_000
+        std.sys.Stdio.eprintln("took $took ms")
+        assert took < 50
+    }
+}

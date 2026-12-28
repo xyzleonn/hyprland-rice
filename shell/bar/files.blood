@@ -1,0 +1,141 @@
+/// Files and folders for the launcher, found by `fd`. The same rules as hypr/scripts/search-files.
+namespace bar
+
+@derive(Eq)
+pub struct Hit { path: str, name: str, folder: str, dir: bool }
+
+/// Never worth a hit.
+const SKIP: str = "node_modules __pycache__ site-packages .git .cache .Trash* /.local/share/Trash /.local/share/Steam /.steam /.mozilla /.cargo /.rustup /.npm"
+const MOST: str = "20000"
+
+/// The home folder as `~`.
+fn short_path(path: str, home: str) -> str {
+    if path == home { return "~" }
+    if !home.is_empty() && path.starts_with("$home/") { return "~${path[home.len()..path.len()]}" }
+    path.clone()
+}
+
+/// The words of a search in small letters. `*.pdf` is `.pdf`.
+fn search_words(q: str, home: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let low = std.text.lower(home)
+    for w in std.text.split_whitespace(std.text.lower(q)) {
+        let word = std.text.trim_matches(w, "*")
+        if word.is_empty() { continue }
+        out.push(if out.is_empty() { short_path(word, low) } else { word })
+    }
+    out
+}
+
+/// The last part of a word with slashes: the name.
+fn last_part(word: str) -> str {
+    let parts = word.split("/")
+    parts[parts.len() - 1].clone()
+}
+
+/// The parts of the words that are names. If one has none, such as `src/`, the words themselves.
+fn search_names(words: Vec<str>) -> Vec<str> {
+    let out: Vec<str> = []
+    for w in words { out.push(last_part(w)) }
+    if out.contains("") { words.clone() } else { out }
+}
+
+/// `.config` means a hidden file, `.pdf` only an ending.
+fn means_hidden(word: str) -> bool {
+    if word.contains("/.") { return true }
+    if !word.starts_with(".") || word.len() < 2 { return false }
+    let hidden: Vec<str> = [".config", ".local", ".ssh", ".bash", ".zsh", ".profile", ".git", ".vim", ".env", ".cache", ".themes", ".icons", ".gnupg", ".xinit"]
+    for h in hidden { if word.starts_with(h) { return true } }
+    false
+}
+
+fn escaped(word: str) -> str {
+    let out = ""
+    for c in word.chars() {
+        if c < 128 && !std.text.is_alphanumeric(c) { out.push("\\") }
+        std.text.push_char(mut out, c)
+    }
+    out
+}
+
+/// `fd` with its arguments. Empty if there is nothing to look for.
+pub fn fd_words(home: str, q: str) -> Vec<str> {
+    let words = search_words(q, home)
+    if words.is_empty() { return [] }
+    let out: Vec<str> = ["fd", "--print0", "--absolute-path", "--color=never", "--ignore-case", "--no-ignore-vcs", "--max-results", MOST.clone()]
+    for s in SKIP.split(" ") { out.push("--exclude"); out.push(s.clone()) }
+    for w in words { if means_hidden(w) { out.push("--hidden"); break } }
+    for t in ["f", "d", "l"] { out.push("--type=$t") }
+    let any: Vec<str> = []
+    for w in words { let n = last_part(w); if !n.is_empty() { any.push(escaped(n)) } }
+    out.push("--regex")
+    out.push("--")
+    out.push(if any.is_empty() { "." } else { std.text.join(any, "|") })
+    out.push(home.clone())
+    out
+}
+
+/// True if the word is in there, and not in the middle of another word.
+fn begins_word(name: str, w: str) -> bool {
+    let from: u64 = 0
+    while from < name.len() {
+        let at = name.find_from(w, from) catch { NotFound { .. } => return false }
+        if at == 0 { return true }
+        let b = name.byte(at - 1)
+        if b < 128 && !std.text.is_ascii_alnum(b) { return true }
+        from = at + 1
+        while from < name.len() && !name.is_char_boundary(from) { from += 1 }
+    }
+    false
+}
+
+/// How well a name in small letters fits, 0 is best.
+fn rank(name: str, words: Vec<str>) -> u64 {
+    let whole = std.text.join(words, " ")
+    if name == whole { return 0 }
+    let stem = name.len()
+    for i in 1..name.len() { if name.byte(i) == '.' { stem = i } }
+    if name[0..stem] == whole { return 0 }
+    let all = true
+    let begin = true
+    for w in words {
+        if !name.contains(w) { all = false }
+        if all && begin && !begins_word(name, w) { begin = false }
+    }
+    if !all { return 4 }
+    if name.starts_with(words[0]) { return 1 }
+    if begin { 2 } else { 3 }
+}
+
+struct Rough { rank: u64, deep: u64, hit: Hit }
+
+/// What `fd --print0` said, the best first. Names that are not UTF-8 are left out.
+pub fn read_hits(raw: [u8], home: str, q: str, max: u64) -> Vec<Hit> {
+    let words = search_words(q, home)
+    if words.is_empty() { return [] }
+    let names = search_names(words)
+    let found: Vec<Rough> = []
+    let from: u64 = 0
+    for i in 0..raw.len() {
+        if raw[i] != 0 { continue }
+        let piece = raw[from..i]
+        from = i + 1
+        let path = std.text.from_utf8_slice(piece) catch { Malformed { .. } => continue }
+        let dir = path.ends_with("/")
+        if dir { path = path[0..path.len() - 1].clone() }
+        if path.is_empty() { continue }
+        let short = short_path(path, home)
+        let low = std.text.lower(short)
+        let fits = for w in words { if !low.contains(w) { break false } } else { true }
+        if !fits { continue }
+        let name = last_part(path)
+        let deep: u64 = 0
+        for b in 0..short.len() { if short.byte(b) == '/' { deep += 1 } }
+        let folder = if short.len() > name.len() + 1 { short[0..short.len() - name.len() - 1].clone() } else { "/" }
+        found.push(Rough { rank: rank(std.text.lower(name), names), deep: deep, hit: Hit { path: path, name: name, folder: folder, dir: dir } })
+    }
+    std.sort.sort_by_key(mut found) { r => (r.rank, r.deep, std.text.lower(r.hit.name)) }
+    let out: Vec<Hit> = []
+    for r in found { if out.len() == max { break }; out.push(r.hit.clone()) }
+    out
+}
