@@ -1,0 +1,156 @@
+/// Sound outputs, Wi-Fi and Bluetooth for the quick panel: reading what the tools say, and the commands that change it.
+namespace bar
+
+@derive(Eq)
+pub struct Speaker { name: str, title: str, percent: u64, muted: bool, chosen: bool }
+
+@derive(Copy, Eq)
+pub enum Lock {
+    Open
+    Password
+    Login     // a user name too, as in offices and schools
+}
+
+@derive(Eq)
+pub struct Network { name: str, strength: u64, lock: Lock, active: bool, saved: bool }
+
+@derive(Eq)
+pub struct Gadget { address: str, name: str, connected: bool }
+
+/// Something to change. It has no place for a password on purpose: these words can be seen by every program.
+@derive(Eq)
+pub enum Change {
+    Volume { percent: u64 }
+    Mute
+    Speaker { name: str }
+    WifiPower { on: bool }
+    Join { name: str }        // a saved network
+    JoinNew { name: str }     // the password goes to standard input
+    Forget { name: str }
+    BluetoothPower { on: bool }
+    Connect { address: str }
+    Disconnect { address: str }
+}
+
+fn on_off(on: bool) -> str { if on { "on" } else { "off" } }
+
+pub fn change_words(c: Change) -> Vec<str> {
+    match c {
+        .Volume { percent } => ["wpctl", "set-volume", "-l", "1", "@DEFAULT_AUDIO_SINK@", "$percent%"]
+        .Mute => ["wpctl", "set-mute", "@DEFAULT_AUDIO_SINK@", "toggle"]
+        .Speaker { name } => ["pactl", "set-default-sink", name.clone()]
+        .WifiPower { on } => ["nmcli", "radio", "wifi", on_off(on)]
+        .Join { name } => ["nmcli", "--wait", "30", "connection", "up", "id", name.clone()]
+        .JoinNew { name } => ["nmcli", "--ask", "--wait", "30", "device", "wifi", "connect", name.clone()]
+        .Forget { name } => ["nmcli", "connection", "delete", "id", name.clone()]
+        .BluetoothPower { on } => ["bluetoothctl", "power", on_off(on)]
+        .Connect { address } => ["bluetoothctl", "connect", address.clone()]
+        .Disconnect { address } => ["bluetoothctl", "disconnect", address.clone()]
+    }
+}
+
+/// The first percent number of a volume line of `pactl`.
+fn volume_of(line: str) -> u64 {
+    for w in std.text.split_whitespace(line) {
+        if !w.ends_with("%") { continue }
+        return std.num.parse_u64(w[0..w.len() - 1]) catch { _ => 0 }
+    }
+    0
+}
+
+/// `pactl list sinks`, in English. `chosen` is the name of the one in use.
+/// Not the JSON form: it loses names with letters such as ö.
+pub fn read_speakers(list: str, chosen: str) -> Vec<Speaker> {
+    let out: Vec<Speaker> = []
+    for line in list.lines() {
+        // one tab: deeper lines are properties, which may have the same names
+        if !line.starts_with("\t") || line.starts_with("\t\t") { continue }
+        let l = line.trim()
+        if l.starts_with("Name: ") {
+            let name = l[6..l.len()].clone()
+            out.push(Speaker { name: name.clone(), title: name.clone(), percent: 0, muted: false, chosen: l[6..l.len()] == chosen })
+            continue
+        }
+        if out.is_empty() { continue }
+        let at = out.len() - 1
+        if l.starts_with("Description: ") && l != "Description: (null)" { out[at].title = l[13..l.len()].clone() }
+        if l.starts_with("Mute: ") { out[at].muted = l == "Mute: yes" }
+        if l.starts_with("Volume: ") { out[at].percent = volume_of(l) }
+    }
+    out
+}
+
+/// The names in `nmcli -t -f TYPE,NAME connection show`, only of Wi-Fi if `wifi`.
+pub fn connection_names(text: str, wifi: bool) -> Vec<str> {
+    let out: Vec<str> = []
+    for line in text.lines() {
+        let f = fields(line)
+        if f.len() == 2 && !f[1].is_empty() && (!wifi || f[0] == "802-11-wireless") { out.push(f[1].clone()) }
+    }
+    out
+}
+
+/// `nmcli -t -f IN-USE,SIGNAL,SECURITY,SSID device wifi list` and the saved connections.
+/// The one in use first, then the strongest. A network with several access points is listed once.
+pub fn read_networks(scan: str, connections: str) -> Vec<Network> {
+    let saved = connection_names(connections, true)
+    let out: Vec<Network> = []
+    for line in scan.lines() {
+        let f = fields(line)
+        if f.len() != 4 || f[3].trim().is_empty() { continue }
+        let strength = std.num.parse_u64(f[1]) catch { _ => continue }
+        let lock = if f[2].contains("802.1X") { Lock.Login } else if f[2].trim().is_empty() || f[2] == "--" { Lock.Open } else { Lock.Password }
+        let new = Network { name: f[3].clone(), strength: std.num.min(strength, 100), lock: lock, active: f[0] == "*", saved: saved.contains(f[3]) }
+        let known = false
+        for n in mut out {
+            if n.name != new.name { continue }
+            known = true
+            n.active = n.active || new.active
+            n.strength = std.num.max(n.strength, new.strength)
+        }
+        if !known { out.push(new) }
+    }
+    std.sort.sort_by_key(mut out) { n => (!n.active, 100 - n.strength, std.text.lower(n.name)) }
+    out
+}
+
+/// Six pairs such as `AA:0B:…`
+fn is_address(s: str) -> bool {
+    if s.len() != 17 { return false }
+    for i in 0..17u64 {
+        let b = s.byte(i)
+        if i % 3 == 2 { if b != ':' { return false } } else if !std.text.is_ascii_hexdigit(b) { return false }
+    }
+    true
+}
+
+/// `bluetoothctl devices Paired` and `bluetoothctl devices Connected`. Connected ones first.
+pub fn read_gadgets(paired: str, connected: str) -> Vec<Gadget> {
+    let there: Vec<str> = []
+    for line in connected.lines() {
+        let w = line.trim().split(" ")
+        if w.len() > 1 && w[0] == "Device" { there.push(w[1].clone()) }
+    }
+    let out: Vec<Gadget> = []
+    for line in paired.lines() {
+        let l = line.trim()
+        let w = l.split(" ")
+        if w.len() < 2 || w[0] != "Device" || !is_address(w[1]) { continue }
+        let name = if l.len() > 25 { l[25..l.len()].trim().clone() } else { "" }
+        out.push(Gadget { address: w[1].clone(), name: if name.is_empty() { w[1].clone() } else { name }, connected: there.contains(w[1]) })
+    }
+    std.sort.sort_by_key(mut out) { g => (!g.connected, std.text.lower(g.name)) }
+    out
+}
+
+/// Parts of an output that a line `==` divides.
+pub fn sections(text: str) -> Vec<str> {
+    let out: Vec<str> = [""]
+    for line in text.lines() {
+        if line == "==" { out.push(""); continue }
+        let at = out.len() - 1
+        out[at].push(line)
+        out[at].push("\n")
+    }
+    out
+}

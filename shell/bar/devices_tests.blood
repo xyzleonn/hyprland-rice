@@ -1,0 +1,56 @@
+namespace bar
+
+const SINKS: str = "Sink #0\n\tState: IDLE\n\tName: alsa_output.one\n\tDescription: Speakers: front\n\tMute: yes\n\tVolume: front-left: 65536 / 100% / 0.00 dB,   front-right: 65536 / 100% / 0.00 dB\n\t        balance 0.00\n\tBase Volume: 65536 / 100% / 0.00 dB\n\tProperties:\n\t\tName: no\n\nSink #1\n\tName: two\n\tDescription: Kopfhörer\n\tMute: no\n\tVolume: mono: 29491 /  45% / -20.81 dB\n\nSink #2\n\tName: three\n\tDescription: (null)\n"
+
+test "sound outputs" {
+    let s = read_speakers(SINKS, "two")
+    assert s.len() == 3
+    assert s[0] == Speaker { name: "alsa_output.one", title: "Speakers: front", percent: 100, muted: true, chosen: false }
+    assert s[1] == Speaker { name: "two", title: "Kopfhörer", percent: 45, muted: false, chosen: true }
+    assert s[2].title == "three"
+}
+
+test "networks" {
+    let scan = "*:40:WPA2:Home\n :90:WPA2:Home\n :70:WPA2 WPA3:Caf\\:e \\\\ 1\n :80::Open one\n :60:WPA2 802.1X:Office\n :99:WPA2:\n :20:WPA2:-x\n :10:--:old\nbroken\n :x:WPA2:y\n"
+    let saved = "802-11-wireless:Home\nvpn:Office\n802-11-wireless:Caf\\:e \\\\ 1\n"
+    let n = read_networks(scan, saved)
+    let got: Vec<str> = []
+    for x in n { got.push(x.name.clone()) }
+    assert got == ["Home", "Open one", "Caf:e \\ 1", "Office", "-x", "old"]
+    assert n[0] == Network { name: "Home", strength: 90, lock: .Password, active: true, saved: true }
+    assert n[1].lock == .Open && !n[1].saved
+    assert n[2].lock == .Password && n[2].saved
+    assert n[3].lock == .Login && !n[3].saved
+    assert n[5].lock == .Open
+    assert connection_names(saved, false).contains("Office")
+}
+
+test "Bluetooth devices" {
+    let paired = "Device 00:11:22:33:44:55 Mouse\nDevice AA:BB:CC:DD:EE:FF My  Kopfhörer\nDevice AA:BB:CC:DD:EE:01\nDevice nonsense Name\nDevice 00:11:22:33:44:5; x\n"
+    let g = read_gadgets(paired, "Device AA:BB:CC:DD:EE:FF My  Kopfhörer\n")
+    assert g.len() == 3
+    assert g[0] == Gadget { address: "AA:BB:CC:DD:EE:FF", name: "My  Kopfhörer", connected: true }
+    assert g[1].name == "AA:BB:CC:DD:EE:01" && g[2].name == "Mouse"
+}
+
+test "nothing and nonsense" {
+    for t in ["", "\n\n", "No default controller available", "\t", ":::::", "Device"] {
+        assert read_speakers(t, "").is_empty() && read_networks(t, t).is_empty() && read_gadgets(t, t).is_empty()
+    }
+    assert sections("a\n==\n==\nb\nc") == ["a\n", "", "b\nc\n"]
+}
+
+fn line(c: Change) -> str { std.text.join(change_words(c), " ") }
+
+test "commands" {
+    assert line(.Volume { percent: 45 }) == "wpctl set-volume -l 1 @DEFAULT_AUDIO_SINK@ 45%"
+    assert line(.Mute) == "wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle"
+    assert line(.Speaker { name: "a b" }) == "pactl set-default-sink a b" && change_words(.Speaker { name: "a b" }).len() == 3
+    assert line(.WifiPower { on: false }) == "nmcli radio wifi off"
+    assert line(.Join { name: "-x" }) == "nmcli --wait 30 connection up id -x"
+    assert line(.JoinNew { name: "Home" }) == "nmcli --ask --wait 30 device wifi connect Home"
+    assert line(.Forget { name: "Home" }) == "nmcli connection delete id Home"
+    assert line(.BluetoothPower { on: true }) == "bluetoothctl power on"
+    assert line(.Connect { address: "A" }) == "bluetoothctl connect A"
+    assert line(.Disconnect { address: "A" }) == "bluetoothctl disconnect A"
+}
