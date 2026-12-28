@@ -1,0 +1,88 @@
+namespace bar
+
+fn picture(w: u32, h: u32, color: Vec<u8>) -> image.Image {
+    let pixels: Vec<u8> = []
+    for _ in 0..w.to_u64() * h.to_u64() { for c in color { pixels.push(c) } }
+    image.Image { w: w, h: h, pixels: pixels }
+}
+
+fn at(pixels: Vec<u8>, x: u64, y: u64) -> Vec<u8> { let i = (y * ICON_SIDE + x) * 4; pixels.slice(i, i + 4) }
+
+const SVG: str = "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 10'><rect width='10' height='10' fill='#ff0000'/></svg>"
+
+test "pictures become icons" {
+    let red: Vec<u8> = [200, 10, 0, 255]
+    let clear: Vec<u8> = [0, 0, 0, 0]
+    let .Some(big) = decode_icon(image.png_encode(picture(256, 256, red))?) else { assert false; return }
+    assert big.len() == ICON_BYTES && at(big, 0, 0) == red && at(big, 63, 63) == red
+    let .Some(small) = decode_icon(image.png_encode(picture(16, 16, red))?) else { assert false; return }
+    assert at(small, 0, 0) == red && at(small, 63, 63) == red
+    let .Some(wide) = decode_icon(image.png_encode(picture(200, 100, red))?) else { assert false; return }
+    assert at(wide, 5, 32) == red && at(wide, 5, 5) == clear && at(wide, 5, 60) == clear
+    let .Some(drawn) = decode_icon(std.bytes.of_str(SVG)) else { assert false; return }
+    assert at(drawn, 30, 30) == [255, 0, 0, 255]
+}
+
+test "broken pictures" {
+    let whole = image.png_encode(picture(64, 64, [200, 10, 0, 255]))?
+    assert decode_icon(whole.slice(0, whole.len() / 2)) is .None
+    assert decode_icon(image.png_encode(picture(64, 64, [0, 0, 0, 0]))?) is .None
+    for text in ["", "x", "<svg", "<svg xmlns='http://www.w3.org/2000/svg'></svg>", "<html></html>"] {
+        assert decode_icon(std.bytes.of_str(text)) is .None
+    }
+}
+
+test "the file of an icon" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("rice-icons")?
+        defer { dir.close() catch { std.sys.IoError { .. } => () } }
+        let d = dir.path().clone()
+        for f in ["hicolor/256x256/apps/a.png", "hicolor/48x48/apps/a.svg", "hicolor/64x64/apps/b.png", "hicolor/scalable/apps/b.svg", "Papirus-Dark/64x64/apps/c.svg", "hicolor/64x64/apps/c.png"] {
+            let path = "$d/icons/$f"
+            std.sys.Fs.make_dir_all(std.path.parent(path)?)?
+            std.sys.write_text(path, "x")?
+        }
+        std.sys.Fs.make_dir_all("$d/pixmaps")?
+        std.sys.write_text("$d/pixmaps/p.png", "x")?
+        let dirs: Vec<str> = ["$d/none", d.clone()]
+        assert find_icon("a", dirs) == .Some("$d/icons/hicolor/256x256/apps/a.png")
+        assert find_icon("b.png", dirs) == .Some("$d/icons/hicolor/64x64/apps/b.png")
+        assert find_icon("c", dirs) == .Some("$d/icons/Papirus-Dark/64x64/apps/c.svg")
+        assert find_icon("p", dirs) == .Some("$d/pixmaps/p.png")
+        assert find_icon("$d/pixmaps/p.png", dirs) == .Some("$d/pixmaps/p.png")
+        for bad in ["", "none", "../apps/a", "$d/none.png", "$d/pixmaps"] { assert find_icon(bad, dirs) is .None }
+    }
+}
+
+test "icons arrive, and are asked for once" {
+    provide { std.sys.Host, ui.WindowHost } {
+        let dir = std.r#test.TempDir.with_prefix("rice-icons")?
+        defer { dir.close() catch { std.sys.IoError { .. } => () } }
+        let d = dir.path().clone()
+        std.sys.Fs.make_dir_all("$d/pixmaps")?
+        for n in ["good", "bad", "slow"] { std.sys.write_text("$d/pixmaps/$n.png", "x")? }
+        let script = "echo $$1 >> $d/log; case $$1 in *good*) head -c 16384 /dev/zero;; *slow*) sleep 30;; *) exit 1;; esac"
+        let i = Icons.new(["sh", "-c", script, "sh"], [d.clone()])
+        defer { i.close() }
+        let win = ui.Window.headless(.Dark)
+        defer { win.close() }
+        let began = std.sys.Clock.now()
+        while std.sys.Clock.now() - began < 2_400_000_000 {
+            for n in ["good", "bad", "slow", "none", ""] { i.want(n) }
+            let before = std.sys.Clock.now()
+            let _ = i.collect(mut win)
+            assert std.sys.Clock.now() - before < 100_000_000
+            std.sys.Clock.sleep(std.time.millis(20))
+        }
+        // this window has nowhere to keep pictures, so only the pixels tell
+        assert (i.pixels.lookup("good") ?? []).len() == ICON_BYTES
+        for n in ["bad", "slow", "none", "", "never"] { assert i.get(n).is_none() }
+        assert std.sys.Fs.read_text("$d/log")?.lines().len() == 3
+        // a new window gets the picture without another process
+        i.forget_window()
+        assert !i.ids.contains("good")
+        i.want("good")
+        assert i.collect(mut win) && i.ids.contains("good")
+        assert std.sys.Fs.read_text("$d/log")?.lines().len() == 3
+    }
+}

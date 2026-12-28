@@ -292,6 +292,7 @@ pub fn main() -> u8 {
             return 0
         }
         if args.len() == 2 && args[0] == "calc" { return calc.run(args[1]) }
+        if args.len() == 2 && args[0] == "icon" { return print_icon(args[1]) }
         if parse_ask(std.text.join(args, " ")) is .Some(_) {
             let .Some(dir) = std.sys.Env.var("XDG_RUNTIME_DIR") else { return 1 }
             return tell(control_path(dir), args)
