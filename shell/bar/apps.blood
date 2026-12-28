@@ -1,0 +1,218 @@
+/// The apps of the launcher: `.desktop` files, how well a search fits them, and how they are started.
+namespace bar
+
+@derive(Eq)
+pub struct App {
+    id: str
+    name: str
+    generic: str
+    words: str       // searched, but not shown
+    icon: str
+    exec: Vec<str>
+    dir: str
+    terminal: bool
+    class: str       // of its windows
+}
+
+/// Larger files are no app.
+const APP_MAX: u64 = 1_000_000
+const DESKTOP: str = "Hyprland"
+
+/// `de_DE.UTF-8` as `de_DE`, `de`.
+pub fn languages(locale: str) -> Vec<str> {
+    let whole = locale.split(".")[0].split("@")[0].clone()
+    let out: Vec<str> = []
+    if whole.is_empty() || whole == "C" || whole == "POSIX" { return out }
+    let short = whole.split("_")[0].clone()
+    let same = short == whole
+    out.push(whole)
+    if !same { out.push(short) }
+    out
+}
+
+/// The escapes every value may have. A letter that is none stays with its backslash, for `exec_words`.
+fn plain_value(text: str) -> str {
+    let out = ""
+    let escaped = false
+    for c in text.chars() {
+        if escaped {
+            escaped = false
+            if c == 's' { out.push(" ") } else if c == 'n' { out.push("\n") } else if c == 't' { out.push("\t") } else if c == 'r' { out.push("\r") } else if c == 92 { out.push("\\") } else {
+                out.push("\\")
+                std.text.push_char(mut out, c)
+            }
+            continue
+        }
+        if c == 92 { escaped = true; continue }
+        std.text.push_char(mut out, c)
+    }
+    out
+}
+
+/// The program and its arguments from an `Exec` line, without the places for files. Empty if it is broken.
+fn exec_words(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let now = ""
+    let begun = false    // a word has begun
+    let quoted = false
+    let escaped = false
+    let percent = false
+    for c in text.chars() {
+        if escaped { std.text.push_char(mut now, c); escaped = false; continue }
+        if percent {
+            percent = false
+            if c == '%' { now.push("%"); begun = true }
+            continue
+        }
+        if c == 92 { escaped = true; begun = true; continue }
+        if c == '%' { percent = true; continue }
+        if c == '"' { quoted = !quoted; continue }
+        if !quoted && (c == ' ' || c == '\t') {
+            if begun { out.push(now.clone()) }
+            now = ""
+            begun = false
+            continue
+        }
+        std.text.push_char(mut now, c)
+        begun = true
+    }
+    if quoted || escaped { return [] }
+    if begun { out.push(now) }
+    out
+}
+
+fn listed(value: str) -> bool {
+    for w in value.split(";") { if w == DESKTOP { return true } }
+    false
+}
+
+/// `.None` if it is broken or not meant to be shown.
+pub fn parse_app(id: str, text: str, languages: Vec<str>) -> Option<App> {
+    let a = App { id: id.clone(), name: "", generic: "", words: "", icon: "", exec: [], dir: "", terminal: false, class: "" }
+    let inside = false
+    let app = false
+    let name_at = languages.len() + 1       // how good the language of the name is, less is better
+    let generic_at = languages.len() + 1
+    for line in text.lines() {
+        let l = line.trim()
+        if l.is_empty() || l.starts_with("#") { continue }
+        if l.starts_with("[") { inside = l == "[Desktop Entry]"; continue }
+        if !inside { continue }
+        let at = l.find("=") catch { NotFound { .. } => continue }
+        let key = l[0..at].trim().clone()
+        let value = plain_value(l[at + 1..l.len()].trim().clone())
+        let place = languages.len()
+        if key.ends_with("]") {
+            let open = key.find("[") catch { NotFound { .. } => continue }
+            let which = key[open + 1..key.len() - 1].clone()
+            let known = false
+            for i in 0..languages.len() { if languages[i] == which { place = i; known = true } }
+            if !known { continue }
+            key = key[0..open].clone()
+        }
+        if key == "Type" { app = value == "Application" }
+        else if key == "Name" { if place < name_at { name_at = place; a.name = value } }
+        else if key == "GenericName" { if place < generic_at { generic_at = place; a.generic = value } }
+        else if key == "Keywords" { a.words.push(value.replace(";", " ")); a.words.push(" ") }
+        else if key == "Icon" { if place == languages.len() { a.icon = value } }
+        else if key == "Exec" { a.exec = exec_words(value) }
+        else if key == "Path" { a.dir = value }
+        else if key == "Terminal" { a.terminal = value == "true" }
+        else if key == "StartupWMClass" { a.class = value }
+        else if key == "NoDisplay" || key == "Hidden" { if value == "true" { return .None } }
+        else if key == "OnlyShowIn" { if !listed(value) { return .None } }
+        else if key == "NotShowIn" { if listed(value) { return .None } }
+    }
+    if !app || a.name.is_empty() || a.exec.is_empty() || a.exec[0].is_empty() { return .None }
+    .Some(a)
+}
+
+/// The text of a file that is not larger than `max`, also behind a link.
+fn read_small(path: str, max: u64) -> Option<str> needs { std.sys.Fs } {
+    let s = std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path)) catch { std.sys.IoError { .. } => return .None }
+    if !(s.kind is .File) || s.len > max { return .None }
+    let text = std.sys.Fs.read_text(path) catch {
+        std.sys.IoError { .. } => return .None
+        Malformed { .. } => return .None
+    }
+    .Some(text)
+}
+
+/// Goes into folders too: `kde/foo.desktop` has the id `kde-foo`.
+fn collect_apps(dir: str, before: str, deep: u64, languages: Vec<str>, mut seen: Set<str>, mut out: Vec<App>) needs { std.sys.Fs } {
+    let all = std.sys.Fs.list(dir) catch { std.sys.IoError { .. } => return }
+    for e in all {
+        let path = "$dir/${e.name}"
+        if e.kind is .Dir {
+            if deep < 3 { collect_apps(path, "$before${e.name}-", deep + 1, languages, mut seen, mut out) }
+            continue
+        }
+        if !e.name.ends_with(".desktop") { continue }
+        let id = "$before${e.name[0..e.name.len() - 8]}"
+        if !seen.insert(id.clone()) { continue }
+        let .Some(text) = read_small(path, APP_MAX) else { continue }
+        if parse_app(id, text, languages) is .Some(a) { out.push(a.clone()) }
+    }
+}
+
+/// All apps by name. The first folder that has an id wins, also if it hides the app.
+pub fn read_apps(dirs: Vec<str>, languages: Vec<str>) -> Vec<App> needs { std.sys.Fs } {
+    let seen: Set<str> = Set.new()
+    let out: Vec<App> = []
+    for d in dirs { collect_apps(d, "", 0, languages, mut seen, mut out) }
+    std.sort.sort_by_key(mut out) { a => std.text.lower(a.name) }
+    out
+}
+
+fn parts_of(low: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for w in low.replace("_", " ").replace(".", " ").replace("-", " ").split(" ") { if !w.is_empty() { out.push(w.clone()) } }
+    out
+}
+
+/// Nothing fits.
+pub const NO_FIT: u64 = 9
+
+/// How well a name fits a search in small letters: 0 is best, `NO_FIT` is not at all.
+pub fn rate(name: str, words: str, q: str) -> u64 {
+    let low = std.text.lower(name)
+    if low == q { return 0 }
+    if low.starts_with(q) { return 1 }
+    let first = ""
+    for p in parts_of(low) {
+        if p.starts_with(q) { return 2 }
+        for c in p.chars() { std.text.push_char(mut first, c); break }
+    }
+    if q.len() > 1 && first.starts_with(q) { return 3 }
+    if low.contains(q) { return 4 }
+    let all = "$low ${std.text.lower(words)}"
+    for w in std.text.split_whitespace(q) { if !all.contains(w) { return NO_FIT } }
+    5
+}
+
+fn place_in(list: Vec<str>, id: str) -> u64 {
+    for i in 0..list.len() { if list[i] == id { return i } }
+    list.len()
+}
+
+pub struct Found { at: u64, rate: u64 }
+
+/// The apps that fit, best first; of equal ones the one started last. `apps` is sorted by name.
+pub fn find_apps(apps: Vec<App>, recent: Vec<str>, q: str) -> Vec<Found> {
+    let out: Vec<Found> = []
+    for i in 0..apps.len() {
+        let r = if q.is_empty() { 0 } else { rate(apps[i].name, "${apps[i].generic} ${apps[i].words}", q) }
+        if r < NO_FIT { out.push(Found { at: i, rate: r }) }
+    }
+    std.sort.sort_by_key(mut out) { f => (f.rate, place_in(recent, apps[f.at].id), f.at) }
+    out
+}
+
+/// Started apart from the shell, so that it goes on without it.
+pub fn start_words(a: App) -> Vec<str> {
+    let out: Vec<str> = ["setsid", "-f"]
+    if !a.dir.is_empty() { out.push("env"); out.push("-C"); out.push(a.dir.clone()) }
+    if a.terminal { out.push("foot") }
+    for w in a.exec { out.push(w.clone()) }
+    out
+}

@@ -1,0 +1,120 @@
+namespace bar
+
+fn entry(more: str) -> str { "[Desktop Entry]\nType=Application\nName=Fire\nExec=fire\n$more" }
+
+fn exec_of(line: str) -> Vec<str> {
+    if parse_app("x", "[Desktop Entry]\nType=Application\nName=X\nExec=$line\n", []) is .Some(a) { a.exec.clone() } else { [] }
+}
+
+test "languages of a locale" {
+    assert languages("de_DE.UTF-8") == ["de_DE", "de"]
+    assert languages("en") == ["en"]
+    assert languages("C.UTF-8").is_empty() && languages("").is_empty()
+}
+
+test "a desktop file" {
+    let text = """
+# comment
+[Desktop Entry]
+Type=Application
+Name=Files
+Name[de]=Dateien
+Name[fr]=Fichiers
+GenericName=File Manager
+Keywords=folder;disk;
+Icon=org.files
+Exec=files --new-window %U
+Terminal=true
+Path=/srv/x
+StartupWMClass=Files
+
+[Desktop Action new]
+Name=New
+Exec=wrong
+"""
+    let .Some(a) = parse_app("org.files", text, ["de_DE", "de"]) else { assert false; return }
+    assert a.id == "org.files" && a.name == "Dateien" && a.generic == "File Manager"
+    assert a.icon == "org.files" && a.terminal && a.dir == "/srv/x" && a.class == "Files"
+    assert a.exec == ["files", "--new-window"]
+    let .Some(b) = parse_app("org.files", text, []) else { assert false; return }
+    assert b.name == "Files"
+}
+
+test "what is not shown" {
+    let none: Vec<str> = []
+    assert parse_app("x", entry(""), none) is .Some(_)
+    for l in ["NoDisplay=true", "Hidden=true", "Type=Link", "OnlyShowIn=GNOME;", "NotShowIn=KDE;Hyprland;", "Exec="] {
+        assert parse_app("x", entry(l), none) is .None
+    }
+    assert parse_app("x", entry("OnlyShowIn=GNOME;Hyprland;"), none) is .Some(_)
+    assert parse_app("x", "[Desktop Entry]\nType=Application\nName=X\n", none) is .None
+    assert parse_app("x", "", none) is .None
+}
+
+test "command lines" {
+    assert exec_of("code --new \"%F\" %U") == ["code", "--new"]
+    assert exec_of("\"/opt/My App/run\" --x=%%") == ["/opt/My App/run", "--x=%"]
+    assert exec_of("sh -c \"echo \\\\\"a b\\\\\"\"") == ["sh", "-c", "echo \"a b\""]
+    assert exec_of("a \"b").is_empty()
+    assert exec_of("%U").is_empty()
+}
+
+test "folders of apps" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("rice-apps")?
+        defer { dir.close() catch { std.sys.IoError { .. } => () } }
+        let mine = dir.join("mine")?
+        let all = dir.join("all")?
+        std.sys.Fs.make_dir_all(mine)?
+        std.sys.Fs.make_dir_all("$all/kde")?
+        std.sys.write_text("$mine/b.desktop", entry("Hidden=true"))?
+        std.sys.write_text("$all/b.desktop", entry(""))?
+        std.sys.write_text("$all/z.desktop", entry("Name[de]=Zebra"))?
+        std.sys.write_text("$all/kde/a.desktop", entry("Name[de]=ameise"))?
+        std.sys.write_text("$all/readme.txt", entry(""))?
+        std.sys.write_text("$all/huge.desktop", entry("#${"x".repeat(2_000_000)}"))?
+        std.sys.Fs.write("$all/bad.desktop", [0xffu8, 0xfeu8])?
+        std.sys.Fs.symlink("$all/z.desktop", "$all/link.desktop")?
+        let found = read_apps([mine, all, "$all/none"], ["de"])
+        let ids: Vec<str> = []
+        for a in found { ids.push(a.id.clone()) }
+        assert ids.len() == 3 && ids[0] == "kde-a" && ids.contains("z") && ids.contains("link")
+    }
+}
+
+fn app(id: str, name: str) -> App {
+    App { id: id.clone(), name: name.clone(), generic: "", words: "", icon: "", exec: [id.clone()], dir: "", terminal: false, class: "" }
+}
+
+fn names_for(apps: Vec<App>, recent: Vec<str>, q: str) -> str {
+    let out: Vec<str> = []
+    for f in find_apps(apps, recent, q) { out.push(apps[f.at].id.clone()) }
+    std.text.join(out, " ")
+}
+
+test "how well a name fits" {
+    assert rate("Firefox", "", "firefox") == 0
+    assert rate("Firefox", "", "fire") == 1
+    assert rate("Mozilla Firefox", "", "fire") == 2
+    assert rate("Visual Studio Code", "", "vsc") == 3
+    assert rate("Campfire", "", "fire") == 4
+    assert rate("Firefox", "Web Browser", "web fire") == 5
+    assert rate("Übersicht", "", "über") == 1
+    assert rate("Firefox", "", "x y") == NO_FIT
+}
+
+test "the best app first" {
+    let apps: Vec<App> = [app("camp", "Campfire"), app("fa", "Fire A"), app("fb", "Fire B"), app("vs", "Visual Studio Code")]
+    assert names_for(apps, [], "fire") == "fa fb camp"
+    assert names_for(apps, ["fb"], "fire") == "fb fa camp"
+    assert names_for(apps, ["vs", "camp"], "") == "vs camp fa fb"
+    assert names_for(apps, [], "nothing") == ""
+}
+
+test "how an app is started" {
+    let a = app("htop", "htop")
+    assert start_words(a) == ["setsid", "-f", "htop"]
+    a.terminal = true
+    a.dir = "/tmp/a b"
+    assert start_words(a) == ["setsid", "-f", "env", "-C", "/tmp/a b", "foot", "htop"]
+}
