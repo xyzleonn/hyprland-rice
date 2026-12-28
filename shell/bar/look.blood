@@ -1,0 +1,55 @@
+/// The colors, which matugen makes from the wallpaper.
+namespace bar
+
+@derive(Copy, Eq)
+pub struct Look {
+    surface: ui.Color
+    raised: ui.Color
+    text: ui.Color
+    muted: ui.Color
+    primary: ui.Color
+    ink: ui.Color
+    error: ui.Color
+}
+
+/// As in matugen/templates/colors.json. The other keys there are not needed here.
+@derive(std.Json)
+struct RawLook { surface: str, raised: str, text: str, muted: str, primary: str, ink: str, error: str }
+
+fn rgb(n: u32) -> ui.Color { ui.Color.from_rgb(n, 1.0) }
+
+/// Until there is a wallpaper.
+pub fn Look.fallback() -> Look {
+    Look {
+        surface: rgb(0x121318), raised: rgb(0x292a2f), text: rgb(0xe3e1e9), muted: rgb(0xc6c5d0)
+        primary: rgb(0xb9c3ff), ink: rgb(0x202c61), error: rgb(0xffb4ab)
+    }
+}
+
+/// `#rrggbb`
+fn parse_color(s: str) -> ui.Color fails { std.Malformed } {
+    if s.len() != 7 || s.byte(0) != 35u8 { fail Malformed { at: 0 } }
+    let n: u32 = 0
+    for i in 1..7u64 {
+        let c = s.byte(i).to_u32()
+        let digit = if c >= 48 && c <= 57 { c - 48 } else if c >= 97 && c <= 102 { c - 87 } else if c >= 65 && c <= 70 { c - 55 } else { fail Malformed { at: 0 } }
+        n = n * 16 + digit
+    }
+    rgb(n)
+}
+
+pub fn parse_look(json: str) -> Look fails { std.json.Bad, std.Malformed } {
+    let r = std.json.decode<RawLook>(json)?
+    Look {
+        surface: parse_color(r.surface)?, raised: parse_color(r.raised)?, text: parse_color(r.text)?, muted: parse_color(r.muted)?
+        primary: parse_color(r.primary)?, ink: parse_color(r.ink)?, error: parse_color(r.error)?
+    }
+}
+
+/// The colors in `json`, or those in use if it is broken or only half written.
+pub fn next_look(now: Look, json: str) -> Look {
+    parse_look(json) catch {
+        std.json.Bad { .. } => now
+        std.Malformed { .. } => now
+    }
+}

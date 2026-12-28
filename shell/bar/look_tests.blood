@@ -1,0 +1,17 @@
+namespace bar
+
+const COLORS: str = "{\"pill\":\"#010101\",\"surface\":\"#102030\",\"raised\":\"#111111\",\"high\":\"#222222\",\"text\":\"#ffffff\",\"muted\":\"#cccccc\",\"outline\":\"#333333\",\"primary\":\"#ff0000\",\"ink\":\"#000000\",\"secondary\":\"#444444\",\"tertiary\":\"#555555\",\"error\":\"#FFb4ab\"}"
+
+test "colors as matugen writes them" {
+    let l = parse_look(COLORS)?
+    assert l.primary == ui.Color.srgb(255u8, 0u8, 0u8, 1.0)
+    assert l.surface == ui.Color.srgb(16u8, 32u8, 48u8, 1.0)
+    assert l.error == ui.Color.srgb(255u8, 180u8, 171u8, 1.0)
+}
+
+test "a broken file keeps the colors" {
+    let now = parse_look(COLORS)?
+    let broken: Vec<str> = ["", "{\"surface\": \"#12", COLORS.replace("surface", "other"), COLORS.replace("#102030", "red"), COLORS.replace("#102030", "#10203g"), COLORS.replace("#102030", "#+12345")]
+    for b in broken { assert next_look(now, b) == now }
+    assert next_look(Look.fallback(), COLORS) == now
+}
