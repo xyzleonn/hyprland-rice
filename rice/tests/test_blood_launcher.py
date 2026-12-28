@@ -141,6 +141,45 @@ class BloodLauncher(ShellTest):
         time.sleep(0.2)
         self.assertEqual(opened.read_text().splitlines(), ["1", str(self.home / "a b'c -x.txt")])
 
+    def test_late_orders_are_dropped(self):
+        self.bar.send_signal(signal.SIGSTOP)
+        try:
+            self.assertEqual(self.tell("launcher").returncode, 1)
+        finally:
+            self.bar.send_signal(signal.SIGCONT)
+        time.sleep(1)
+        self.assertFalse(self.is_open(), "the old launcher is open by now, and this one too")
+
+    def test_low_screen(self):
+        self.sway("output", "HEADLESS-1", "scale", "1.5")
+        for i in range(12):
+            name = f"Made {i}"
+            (self.home / f".local/share/applications/m{i}.desktop").write_text(APP.format(name=name, exec=self.bin / "madeup", icon=""))
+        time.sleep(1)
+        self.assertEqual(self.tell("launcher").returncode, 0)
+        time.sleep(1)
+        for keys in ((), ("-k", "Down") * 5, ("-k", "Down") * 7):
+            self.type(*keys)
+            time.sleep(0.2)
+            self.shot(f"low-{len(keys)}")
+            column = [self.pixel(120, y) for y in range(40, 520, 10)]
+            self.assertGreaterEqual(sum(r > 200 and g < 60 and b < 60 for r, g, b in column), 4, "the chosen row is not in view")
+
+    def test_finds_all_words(self):
+        """A frequent word must not use up what fd may answer."""
+        many = self.home / "many"
+        many.mkdir()
+        for i in range(4):
+            (many / f"zz tax re{i}.pdf").touch()
+        for i in range(110_000):
+            (many / f"re{i}").touch()
+        self.open("files")
+        self.type("re tax", "-s", "3000", "-k", "Up", "-k", "Return")  # the last of the four
+        opened = self.home / "opened"
+        self.assertTrue(wait(opened.exists, 3), "not found")
+        time.sleep(0.2)
+        self.assertEqual(opened.read_text().splitlines()[1], str(many / "zz tax re3.pdf"))
+
     def test_goes_to_a_window(self):
         monitors, spaces, clients = self.hypr_data()
         clients[0].update(address="0xabc", title="Quarterly numbers")

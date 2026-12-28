@@ -195,7 +195,7 @@ fn Panel.collect(mut p: Panel, mut o: Open) needs { std.sys.Host, ui.WindowHost 
         }
         .None => ()
     }
-    for i in o.app.top..std.num.min(o.app.top + SHOWN, o.app.list.len()) { p.icons.want(o.app.list[i].icon) }
+    for i in o.app.top..std.num.min(o.app.top + o.app.shown(), o.app.list.len()) { p.icons.want(o.app.list[i].icon) }
     if p.icons.collect(mut o.win) { o.app.icons = p.icons.ids.clone(); o.scene.invalidate() }
 }
 
@@ -204,6 +204,7 @@ pub fn Panel.round(mut p: Panel, look: Look) needs { ui.WindowHost, std.sys.Host
     let .Some(open) = std.mem.take(mut p.open) else { return }
     let o = open
     if o.app.look != look { o.app.look = look; o.scene.invalidate() }
+    if o.app.set_height(o.scene.vp().h) { o.scene.invalidate() }
     p.search(mut o)
     p.collect(mut o)
     let kind = o.scene.step_host(o.app, mut o.win)

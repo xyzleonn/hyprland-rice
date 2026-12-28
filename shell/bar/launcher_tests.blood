@@ -10,7 +10,9 @@ fn sample_launcher(files: bool) -> Launcher {
     fox.icon = "firefox"
     fox.class = "Firefox"
     let apps: Vec<App> = [app("camp", "Campfire"), app("files", "Files"), fox]
-    Launcher.new(Look.fallback(), HOME, apps, ["files"], [window("0x1", "Fireworks - YouTube", "firefox"), window("0x2", "notes.txt", "foot")], files)
+    let l = Launcher.new(Look.fallback(), HOME, apps, ["files"], [window("0x1", "Fireworks - YouTube", "firefox"), window("0x2", "notes.txt", "foot")], files)
+    let _ = l.set_height(800.0)
+    l
 }
 
 fn Launcher.typed(mut l: Launcher, text: str) { l.press(.Typed { text: text.clone() }) }
@@ -194,6 +196,27 @@ test "the panel is in the middle, its rows inside" {
         if w.rect_of(panel_part("row$i").child("hint")) is .Some(h) { assert t.x + t.w <= h.x && h.x + h.w <= r.x + r.w }
     }
     assert w.rect_of(field_id()) is .Some(_)
+}
+
+test "a low screen shows fewer rows, all of them inside" {
+    for height in [1080.0f32, 700.0, 699.0, 614.0, 533.0, 400.0] {
+        let l = sample_launcher(false)
+        for i in 0..12u64 { l.apps.push(app("fire$i", "Fire $i")) }
+        l.typed("fire")
+        l.take_sum(sum_line("fire", "1"))
+        l.take_hits("fire", [hit("$HOME/fire1"), hit("$HOME/fire2")])
+        let _ = l.set_height(height)
+        for _ in 0..l.list.len() {
+            l.press(.Down)
+            let w = ui.Scene.open<Key>(512, 1280.0, height)
+            let sh = ui.FakeShell {}
+            let _ = w.step_with(l, mut sh, ui.OutlineText {}, draw_one)
+            w.invalidate()
+            let _ = w.step_with(l, mut sh, ui.OutlineText {}, draw_one)
+            let .Some(r) = w.rect_of(panel_part("row${l.chosen}")) else { assert false; return }
+            assert r.h == 44.0 && r.y + r.h <= height
+        }
+    }
 }
 
 test "clicks and the wheel" {

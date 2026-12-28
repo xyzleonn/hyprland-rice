@@ -6,7 +6,8 @@ pub struct Hit { path: str, name: str, folder: str, dir: bool }
 
 /// Never worth a hit.
 const SKIP: str = "node_modules __pycache__ site-packages .git .cache .Trash* /.local/share/Trash /.local/share/Steam /.steam /.mozilla /.cargo /.rustup /.npm"
-const MOST: str = "20000"
+/// Only a single very common word has more.
+const MOST: str = "100000"
 
 /// The home folder as `~`.
 fn short_path(path: str, home: str) -> str {
@@ -62,15 +63,21 @@ fn escaped(word: str) -> str {
 pub fn fd_words(home: str, q: str) -> Vec<str> {
     let words = search_words(q, home)
     if words.is_empty() { return [] }
-    let out: Vec<str> = ["fd", "--print0", "--absolute-path", "--color=never", "--ignore-case", "--no-ignore-vcs", "--max-results", MOST.clone()]
+    let out: Vec<str> = ["fd", "--print0", "--absolute-path", "--color=never", "--ignore-case", "--no-ignore-vcs", "--full-path", "--max-results", MOST.clone()]
     for s in SKIP.split(" ") { out.push("--exclude"); out.push(s.clone()) }
     for w in words { if means_hidden(w) { out.push("--hidden"); break } }
     for t in ["f", "d", "l"] { out.push("--type=$t") }
     let any: Vec<str> = []
     for w in words { let n = last_part(w); if !n.is_empty() { any.push(escaped(n)) } }
     out.push("--regex")
+    // every word somewhere in the path
+    for w in words {
+        let piece = if w.starts_with("~") { w[1..w.len()].clone() } else { w.clone() }
+        if !piece.is_empty() { out.push("--and"); out.push(escaped(piece)) }
+    }
     out.push("--")
-    out.push(if any.is_empty() { "." } else { std.text.join(any, "|") })
+    // and one of them in the name
+    out.push(if any.is_empty() { "." } else { "(${std.text.join(any, "|")})[^/]*$$" })
     out.push(home.clone())
     out
 }

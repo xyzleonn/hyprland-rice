@@ -35,6 +35,10 @@ test "orders arrive, and nobody holds the shell up" {
         std.sys.Net.send(slow, std.bytes.of_str("cher\n"))?
         assert c.take() == [Ask.Launcher { files: false }]
         assert std.sys.Clock.now() - began < 100_000_000
+        // whoever has gone away has opened something else by now
+        let gave_up = say_to(path, "launcher\n")?
+        std.sys.Net.close_quiet(move gave_up)
+        assert c.take().is_empty()
         assert tell("$path-none", ["launcher"]) == 1
     }
 }

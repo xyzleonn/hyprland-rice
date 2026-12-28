@@ -55,9 +55,10 @@ pub fn Control.take(mut c: Control) -> Vec<Ask> needs { std.sys.Unix, std.sys.Ne
         }
         for line in take_lines(mut who.said) {
             let known = parse_ask(line)
-            if known is .Some(a) { asks.push(a) }
             let answer = if known is .None { "what?\n" } else { "ok\n" }
-            std.sys.Net.send(who.fd, std.bytes.of_str(answer)) catch { std.sys.IoError { .. } => gone = true }
+            std.sys.Net.send(who.fd, std.bytes.of_str(answer)) catch { std.sys.IoError { .. } => { gone = true; break } }
+            // not for a caller who gave up: hyprland.lua has opened the old launcher for them
+            if known is .Some(a) { asks.push(a) }
         }
         if gone || now - who.since > SECOND_TO_SPEAK {
             let Caller { fd, .. } = move who

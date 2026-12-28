@@ -32,8 +32,8 @@ pub enum Key {
     Nothing
 }
 
-/// Rows that are in view.
-pub const SHOWN: u64 = 9
+/// Rows that are in view, if the screen is high enough.
+const SHOWN: u64 = 9
 const APPS_SHOWN: u64 = 8
 const WINDOWS_SHOWN: u64 = 4
 const FILES_SHOWN: u64 = 5
@@ -55,6 +55,7 @@ pub struct Launcher {
     chosen: u64
     moved: bool                  // chosen by hand
     top: u64                     // the first row in view
+    height: f32                  // of the screen
     rolled: f32                  // of the wheel, less than a row
     todo: Option<Act>
     closing: bool
@@ -64,7 +65,7 @@ pub struct Launcher {
 pub fn Launcher.new(look: Look, home: str, apps: Vec<App>, recent: Vec<str>, windows: Vec<Win>, files: bool) -> Launcher {
     let l = Launcher {
         look: look, home: home.clone(), apps: apps.clone(), recent: recent.clone(), windows: windows.clone(), files: files
-        q: "", hits: [], searching: false, sum: .None, list: [], chosen: 0, moved: false, top: 0, rolled: 0.0, todo: .None, closing: false, icons: Map.new()
+        q: "", hits: [], searching: false, sum: .None, list: [], chosen: 0, moved: false, top: 0, height: 1080.0, rolled: 0.0, todo: .None, closing: false, icons: Map.new()
     }
     l.list = l.rows()
     l
@@ -181,10 +182,32 @@ pub fn Launcher.empty_text(l: Launcher) -> str {
     if l.searching { "Searching…" } else { "Nothing found." }
 }
 
+/// Where the panel starts.
+pub fn Launcher.above(l: Launcher) -> f32 { if l.height < 700.0 { l.height / 12.0 } else { l.height / 5.0 } }
+
+/// How many rows are in view: as many as fit below the field, with their headings.
+pub fn Launcher.shown(l: Launcher) -> u64 {
+    let room = l.height - l.above() - FIELD_H - 2.0 * 8.0 - 1.0 - 12.0
+    let section = ""
+    for r in l.list { if r.section != section { section = r.section.clone(); room -= HEAD_H } }
+    let n: u64 = 1
+    while n < SHOWN && (n + 1).to_f32() * ROW_H <= room { n += 1 }
+    n
+}
+
+/// True if the screen has another height than before.
+pub fn Launcher.set_height(mut l: Launcher, height: f32) -> bool {
+    if height == l.height || height <= 0.0 { return false }
+    l.height = height
+    l.keep_in_view()
+    true
+}
+
 fn Launcher.keep_in_view(mut l: Launcher) {
+    let shown = l.shown()
     if l.chosen < l.top { l.top = l.chosen }
-    if l.chosen >= l.top + SHOWN { l.top = l.chosen + 1 - SHOWN }
-    if l.list.len() <= SHOWN { l.top = 0 } else if l.top > l.list.len() - SHOWN { l.top = l.list.len() - SHOWN }
+    if l.chosen >= l.top + shown { l.top = l.chosen + 1 - shown }
+    if l.list.len() <= shown { l.top = 0 } else if l.top > l.list.len() - shown { l.top = l.list.len() - shown }
 }
 
 /// Something has arrived. A row that was chosen by hand stays chosen.
@@ -257,23 +280,24 @@ const WHEEL_ROW: f32 = 44.0
 
 pub fn Launcher.press(mut l: Launcher, key: Key) {
     let n = l.list.len()
+    let shown = l.shown()
     match key {
         .Typed { text } => { if text != l.q { l.q = text.clone(); l.restart() } }
         .Up => { if n > 0 { l.choose(if l.chosen == 0 { n - 1 } else { l.chosen - 1 }) } }
         .Down => { if n > 0 { l.choose(if l.chosen + 1 >= n { 0 } else { l.chosen + 1 }) } }
-        .PageUp => { if n > 0 { l.choose(if l.chosen < SHOWN { 0 } else { l.chosen - SHOWN }) } }
-        .PageDown => { if n > 0 { l.choose(std.num.min(l.chosen + SHOWN, n - 1)) } }
+        .PageUp => { if n > 0 { l.choose(if l.chosen < shown { 0 } else { l.chosen - shown }) } }
+        .PageDown => { if n > 0 { l.choose(std.num.min(l.chosen + shown, n - 1)) } }
         .Enter => l.enter(false)
         .Folder => l.enter(true)
         .Escape => l.closing = true
         .Pick { at } => { if at < n { l.choose(at); l.enter(false) } }
         .Wheel { by } => {
             l.rolled += by
-            while l.rolled >= WHEEL_ROW { l.rolled -= WHEEL_ROW; if l.top + SHOWN < n { l.top += 1 } }
+            while l.rolled >= WHEEL_ROW { l.rolled -= WHEEL_ROW; if l.top + shown < n { l.top += 1 } }
             while l.rolled <= -WHEEL_ROW { l.rolled += WHEEL_ROW; if l.top > 0 { l.top -= 1 } }
             // the chosen row comes along
             if l.chosen < l.top { l.chosen = l.top; l.moved = true }
-            if l.chosen >= l.top + SHOWN { l.chosen = l.top + SHOWN - 1; l.moved = true }
+            if l.chosen >= l.top + shown { l.chosen = l.top + shown - 1; l.moved = true }
         }
         .Begin => ()
         .Nothing => ()

@@ -56,7 +56,7 @@ pub fn draw_launcher(l: Launcher, mut v: ui.View<Key>) {
     let head = v.style(ui.Style { color: .Some(look.muted), font: small_font(), text_align: .Some(.Left) })
     let sign = v.style(ui.Style { color: .Some(look.muted), font: big_icon_font() })
     let typed = v.style(ui.Style { color: .Some(look.text), font: field_font(), caret_ink: .Some(look.primary), radius: 10.0, bg: .Some(look.surface.with_alpha(0.01)) })
-    let above = v.height() / 5.0
+    let above = l.above()
 
     v.stack("all", ui.Box { w: .Fill, h: .Fill }) { mut v =>
         v.col("ground", ui.Box { w: .Fill, h: .Fill }) { mut v => v.on_click(.Escape) }
@@ -73,7 +73,7 @@ pub fn draw_launcher(l: Launcher, mut v: ui.View<Key>) {
                     v.row("none", ui.Box { h: .Fixed(ROW_H), align: .Center, pad: ui.Insets.xy(12.0, 0.0) }) { mut v => v.text("text", l.empty_text(), head) }
                 }
                 let section = ""
-                for at in l.top..std.num.min(l.top + SHOWN, l.list.len()) {
+                for at in l.top..std.num.min(l.top + l.shown(), l.list.len()) {
                     if l.list[at].section != section {
                         section = l.list[at].section.clone()
                         v.row("head$at", ui.Box { h: .Fixed(HEAD_H), align: .End, pad: ui.Insets.xy(12.0, 4.0) }) { mut v => v.text("text", section, head) }

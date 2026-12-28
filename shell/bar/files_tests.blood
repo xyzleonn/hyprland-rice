@@ -49,7 +49,8 @@ test "what fd is asked" {
     let w = fd_words(HOME, "--exec rm")
     let at = place_in(w, "--")
     assert w[0] == "fd" && at == w.len() - 3
-    assert w[at + 1] == "\\-\\-exec|rm" && w[at + 2] == HOME
+    assert w[at + 1] == "(\\-\\-exec|rm)[^/]*$$" && w[at + 2] == HOME
+    assert w[at - 4] == "--and" && w[at - 3] == "\\-\\-exec" && w[at - 2] == "--and" && w[at - 1] == "rm"
     assert !w.contains("--hidden")
     assert fd_words(HOME, ".config").contains("--hidden")
     assert fd_words(HOME, "~/.ssh/x").contains("--hidden")
@@ -60,12 +61,12 @@ test "what fd is asked" {
 test "many hits are quick" {
     provide { std.sys.Host } {
         let many: Vec<str> = []
-        for i in 0..20_000u64 { many.push("$HOME/projects/some-folder/${i % 97}/file-number-$i.txt") }
+        for i in 0..100_000u64 { many.push("$HOME/projects/some-folder/${i % 97}/file-number-$i.txt") }
         let raw = listing(many)
         let began = std.sys.Clock.now()
         assert read_hits(raw, HOME, "file 77", 80).len() == 80
         let took = (std.sys.Clock.now() - began) / 1_000_000
         std.sys.Stdio.eprintln("took $took ms")
-        assert took < 50
+        assert took < 150
     }
 }
