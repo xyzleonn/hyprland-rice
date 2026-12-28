@@ -1,0 +1,24 @@
+#!/bin/sh
+# Runs the bar and starts it again after a crash. shell/build makes the program.
+bar="$HOME/.local/bin/rice-shell"
+if [ ! -x "$bar" ]; then
+    notify-send "The bar is not built" "Run ~/.config/shell/build"
+    exit 1
+fi
+crashes=""
+while :; do
+    "$bar"
+    case $? in 0 | 3 | 143) exit 0 ;; esac # ended, runs already, stopped by restart-shell
+    now=$(date +%s)
+    recent="$now"
+    count=1
+    for t in $crashes; do
+        if [ $((now - t)) -lt 60 ]; then recent="$recent $t"; count=$((count + 1)); fi
+    done
+    crashes="$recent"
+    if [ $count -ge 5 ]; then
+        notify-send -u critical "The bar keeps crashing" "Super + Shift + R starts it again."
+        exit 1
+    fi
+    sleep 0.5
+done

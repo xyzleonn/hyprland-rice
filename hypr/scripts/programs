@@ -10,7 +10,7 @@ from pathlib import Path
 
 PAGE = os.sysconf("SC_PAGE_SIZE")
 # without these the desktop is gone, so they are not on offer
-NEEDED = {"systemd", "(sd-pam)", "Hyprland", ".Hyprland-wrapped", "start-hyprland", "uwsm", "hyprlock", "hypridle", "hyprsunset", "hyprpolkitagent", "qs", "quickshell", ".quickshell-wrapped", "Xwayland",
+NEEDED = {"systemd", "(sd-pam)", "Hyprland", ".Hyprland-wrapped", "start-hyprland", "uwsm", "hyprlock", "hypridle", "hyprsunset", "hyprpolkitagent", "qs", "rice-shell", "blood-shell", "quickshell", ".quickshell-wrapped", "Xwayland",
           "dbus-broker", "dbus-broker-launch", "dbus-daemon", "pipewire", "pipewire-pulse", "wireplumber", "greetd", "sshd", "login", "ssh-agent", "gpg-agent", "wl-copy", "wl-paste", "cliphist",
           "systemd-inhibit", "tail", "bash", "sh", "dash", "zsh", "fish", "sudo"}
 QUIET = ("xdg-", "gvfs", "at-spi", "dconf", "sshd-", "gnome-keyring")

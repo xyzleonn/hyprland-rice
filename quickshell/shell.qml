@@ -14,7 +14,8 @@ ShellRoot {
     readonly property var watching: [Switcher, Reminders, Sun, Wall, RiceUpdate, Replay, Session, Warnings, Focus]
 
     Variants { model: Quickshell.screens; Background {} }
-    Variants { model: Quickshell.screens; Bar {} }
+    // scripts/restart-shell sets this if the bar in shell/ is built
+    Variants { model: Quickshell.env("RICE_BLOOD_BAR") === "1" ? [] : Quickshell.screens; Bar {} }
     Variants { model: Dock.shown ? Quickshell.screens : []; AppDock {} }
     Variants { model: Dock.taskbar ? Quickshell.screens : []; Taskbar {} }
     Variants { model: Theme.lantern ? Quickshell.screens : []; Lanterns {} }

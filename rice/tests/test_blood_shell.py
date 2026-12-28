@@ -1,0 +1,68 @@
+#!/usr/bin/env python3
+"""scripts/blood-shell and scripts/restart-shell, with stand-ins for the programs they start."""
+import os, subprocess, tempfile, time, unittest
+from pathlib import Path
+
+SCRIPTS = Path(__file__).resolve().parents[2] / "hypr/scripts"
+
+
+class BloodShell(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.home = Path(tmp.name)
+        self.bin = self.home / "bin"
+        self.env = {**os.environ, "HOME": tmp.name, "XDG_RUNTIME_DIR": tmp.name, "PATH": f"{self.bin}:{os.environ['PATH']}"}
+        self.program("bin/notify-send", 'echo "$@" >> "$HOME/told"')
+
+    def program(self, path, text):
+        f = self.home / path
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text(f"#!/bin/sh\n{text}\n")
+        f.chmod(0o755)
+
+    def bar(self, end):
+        self.program(".local/bin/rice-shell", f'echo x >> "$HOME/starts"\n{end}')
+
+    def lines(self, name):
+        f = self.home / name
+        return f.read_text().splitlines() if f.exists() else []
+
+    def run_it(self):
+        subprocess.run([str(SCRIPTS / "blood-shell")], env=self.env, timeout=15)
+        return len(self.lines("starts")), len(self.lines("told"))
+
+    def test_normal_end(self):
+        for end in ("exit 0", "exit 3", "kill -TERM $$"):
+            (self.home / "starts").unlink(missing_ok=True)
+            self.bar(end)
+            self.assertEqual(self.run_it(), (1, 0), end)
+
+    def test_crash_loop(self):
+        self.bar("exit 1")
+        self.assertEqual(self.run_it(), (5, 1))
+
+    def test_starts_again_after_a_crash(self):
+        self.bar('[ "$(wc -l < "$HOME/starts")" -ge 3 ] && exit 0; kill -SEGV $$')
+        self.assertEqual(self.run_it(), (3, 0))
+
+    def test_missing(self):
+        self.assertEqual(self.run_it(), (0, 1))
+
+    def test_restart(self):
+        # nothing runs yet, as when logging in
+        self.program("bin/qs", '[ "$1" = list ] && { echo "[]"; exit; }; echo "bar=$RICE_BLOOD_BAR" >> "$HOME/qs"')
+        self.program("bin/pkill", 'echo "$@" >> "$HOME/killed"; exit 1')
+        restart = [str(SCRIPTS / "restart-shell")]
+        subprocess.run(restart, env=self.env, timeout=10)
+        self.assertEqual(self.lines("qs"), ["bar="])  # not built: Quickshell keeps its own bar
+        self.bar("exit 0")
+        subprocess.run(restart, env=self.env, timeout=10)
+        time.sleep(0.3)
+        self.assertEqual(self.lines("qs"), ["bar=", "bar=1"])
+        self.assertEqual(self.lines("starts"), ["x"])
+        self.assertEqual(self.lines("told"), [])
+
+
+if __name__ == "__main__":
+    unittest.main()

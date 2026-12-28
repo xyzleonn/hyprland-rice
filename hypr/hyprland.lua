@@ -18,9 +18,9 @@ local gaming = marker ~= nil
 if marker then marker:close() end
 
 ---- Autostart ----
--- "qs" is the desktop shell: bar, wallpaper, notifications, panels, settings and the password prompt (polkit).
+-- restart-shell starts the bar (shell/) and "qs": wallpaper, notifications, panels, settings and the password prompt (polkit).
 hl.on("hyprland.start", function()
-    hl.exec_cmd("qs")
+    hl.exec_cmd(scripts .. "restart-shell")
     hl.exec_cmd("hypridle")
     hl.exec_cmd("hyprsunset --identity")
     hl.exec_cmd("wl-paste --type text --watch cliphist -max-items 300 store")
@@ -33,34 +33,10 @@ hl.env("XCURSOR_SIZE", tostring(s.cursorSize))
 hl.env("HYPRCURSOR_SIZE", tostring(s.cursorSize))
 if s.cursorTheme ~= "" then hl.env("XCURSOR_THEME", s.cursorTheme) end
 hl.env("QT_QPA_PLATFORMTHEME", "gtk3") -- Qt apps take their colors and font from the GTK theme
--- FPS in games. The file appears when the overlay is first switched on, see scripts/framegen.
-local mango = io.open((os.getenv("HOME") or "") .. "/.config/MangoHud/MangoHud.conf")
-if mango then
-    mango:close()
-    hl.env("MANGOHUD", "1")
-end
 
 ---- Look: round windows, gradient borders in wallpaper colors ----
 local active, inactive = { colors = { c.primary, c.tertiary }, angle = 45 }, c.inactive
 if s.borderStyle == "plain" then active = c.primary elseif s.borderStyle == "quiet" then active = c.outline or c.inactive end
-if s.xp then
-    -- Frame of the kawaii XP theme: solid, light from the top left. Windows behind get a paler one.
-    local function mix(color, with, part)
-        local out = "rgb("
-        for i = 1, 5, 2 do
-            local a, b = tonumber(color:match("%x+", 4):sub(i, i + 1), 16), tonumber(with:sub(i, i + 1), 16)
-            out = out .. ("%02x"):format(math.floor(a + (b - a) * part + 0.5))
-        end
-        return out .. ")"
-    end
-    active = { colors = { mix(c.primary, "ffffff", 0.35), c.primary, mix(c.primary, "000000", 0.35) }, angle = 45 }
-    inactive = mix(c.primary, c.surface:match("%x+", 4), 0.55)
-    require("bars")(c.primary, mix(c.primary, c.surface:match("%x+", 4), 0.25), c.ink or "rgb(000000)", c.error or "rgb(ff6b6b)")
-end
-if s.pixel then
-    -- Frame of the pixel theme: parchment with a hard dark line around it, the window behind only has the dark one.
-    active, inactive = c.surface, c.text or "rgb(2b2735)"
-end
 hl.config({
     general = {
         gaps_in     = s.gaps,
@@ -75,10 +51,11 @@ hl.config({
     },
     decoration = {
         rounding       = s.rounding,
-        rounding_power = s.xp and 2 or 3,
-        shadow = s.pixel and { enabled = true, range = 4, sharp = true, color = c.text or "rgb(2b2735)" }
-            or { enabled = s.windowShadow ~= "off" and not gaming, range = s.windowShadow == "strong" and 36 or 18, sharp = false, render_power = 3,
-                color = s.windowShadow == "strong" and "rgba(00000099)" or "rgba(00000055)" },
+        rounding_power = 3,
+        shadow = {
+            enabled = s.windowShadow ~= "off" and not gaming, range = s.windowShadow == "strong" and 36 or 18, sharp = false, render_power = 3,
+            color = s.windowShadow == "strong" and "rgba(00000099)" or "rgba(00000055)",
+        },
         dim_inactive = s.dimInactive > 0 and not gaming,
         dim_strength = math.max(0, math.min(60, s.dimInactive)) / 100,
         blur   = { enabled = s.blur and not gaming, size = 6, passes = 2 },
@@ -139,6 +116,7 @@ hl.animation({ leaf = "border",           enabled = true, speed = 5 * slow,   be
 for _, name in ipairs({ "bar", "dock", "panel", "toast", "osd", "prompt" }) do
     hl.layer_rule({ name = "blur-" .. name, match = { namespace = "rice-" .. name }, blur = true, ignore_alpha = 0.25 })
 end
+hl.layer_rule({ name = "blur-blood-bar", match = { namespace = "^rice-bar-\\d+-\\d+$" }, blur = true, ignore_alpha = 0.25 })
 hl.layer_rule({ name = "panel-anim", match = { namespace = "rice-panel" }, no_anim = true })
 hl.layer_rule({ name = "wallpaper-anim", match = { namespace = "rice-wallpaper" }, no_anim = true })
 
@@ -170,12 +148,6 @@ hl.window_rule({
     float = true, center = true, size = { "monitor_w*0.7", "monitor_h*0.6" },
 })
 
-hl.window_rule({
-    name  = "notes",
-    match = { class = "^rice-shell$", title = "^Notes$" },
-    float = true, center = true, size = { 720, 520 },
-    rounding = 0, border_size = 0, no_blur = true, no_shadow = true,
-})
 -- From the settings window (Window rules). A broken one is skipped.
 for i, r in ipairs(s.windowRules) do
     if type(r) == "table" and type(r.class) == "string" and r.class ~= "" then
@@ -210,27 +182,19 @@ run(mod .. " + Space",     shell .. "toggle launcher",  "Apps: Launch an app")
 run(mod .. " + SHIFT + Space", shell .. "launcher files", "Apps: Search files")
 run(mod .. " + B",         browser,                     "Apps: Browser")
 run(mod .. " + E",         s.files,                     "Apps: Files")
-run(mod .. " + SHIFT + N", shell .. "notes",       "Apps: Notes")
 
 run(mod .. " + D",         shell .. "toggle dashboard",   "Desktop: Dashboard")
-run(mod .. " + C",         shell .. "toggle calendar",    "Desktop: Calendar and weather")
 run(mod .. " + comma",     shell .. "settings ''",        "Desktop: Settings")
 run(mod .. " + slash",     shell .. "toggle shortcuts",   "Desktop: This overview")
 run(mod .. " + W",         shell .. "toggle wallpapers", "Desktop: Pick wallpaper")
-run(mod .. " + CTRL + W",  shell .. "toggle looks",       "Desktop: Pick look")
 run(mod .. " + SHIFT + W", "qs ipc call wallpaper random", "Desktop: Random wallpaper")
-run(mod .. " + G",         shell .. "toggle framegen",    "Desktop: Frame generation")
 run(mod .. " + N",         shell .. "night",              "Desktop: Night light")
-run(mod .. " + SHIFT + F", shell .. "focus",              "Desktop: Focus mode")
 run(mod .. " + SHIFT + A", shell .. "awake",              "Desktop: Keep awake")
 run(mod .. " + A",         shell .. "audio",              "Desktop: Switch sound output")
-run(mod .. " + SHIFT + G", shell .. "clip",               "Desktop: Save the last seconds as a clip")
-run(mod .. " + SHIFT + C", shell .. "record",             "Desktop: Record the screen")
 run(mod .. " + SHIFT + R", scripts .. "restart-shell",    "Desktop: Restart the shell")
 
 run(mod .. " + V",         shell .. "toggle clipboard",   "Tools: Clipboard history")
 run(mod .. " + period",    shell .. "launcher emoji",     "Tools: Emoji and symbols")
-run(mod .. " + I",         shell .. "ask",                "Tools: Ask Claude")
 run(mod .. " + P",         scripts .. "screenshot copy",  "Tools: Copy screen area")
 run(mod .. " + SHIFT + P", shell .. "toggle screenshot",  "Tools: More screenshots")
 run(mod .. " + SHIFT + T", scripts .. "screenshot text",  "Tools: Copy text from the screen")
@@ -293,7 +257,6 @@ for i = 1, 10 do
     -- each monitor has its own ten, see spaces.lua
     act(mod .. " + " .. key, function() hl.dispatch(hl.dsp.focus({ workspace = spaces.here(i), on_current_monitor = true })) end, i == 1 and "Workspaces: Go to | Super 1-0" or nil)
     act(mod .. " + SHIFT + " .. key, function() hl.dispatch(hl.dsp.window.move({ workspace = spaces.here(i) })) end, i == 1 and "Workspaces: Send window to | Super Shift 1-0" or nil)
-    if i <= 8 then run(mod .. " + ALT + " .. key, shell .. "slot " .. i, i == 1 and "Apps: Open from the hotbar | Super Alt 1-8" or nil) end
 end
 
 -- Media keys, and volume without the Fn key: Super + = and -
