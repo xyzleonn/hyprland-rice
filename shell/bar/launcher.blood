@@ -231,7 +231,7 @@ fn Launcher.enter(mut l: Launcher, folder: bool) {
     if l.chosen >= l.list.len() { return }
     let act = l.list[l.chosen].act.clone()
     match act {
-        .AllFiles => { l.files = true; l.restart(); return }
+        .AllFiles => { l.only_files(); return }
         .Copy { text } => { if text.is_empty() { return } }
         .Open { path } => {
             if folder {
@@ -243,6 +243,14 @@ fn Launcher.enter(mut l: Launcher, folder: bool) {
     }
     l.todo = .Some(act)
     l.closing = true
+}
+
+/// The same search, but nothing except files.
+pub fn Launcher.only_files(mut l: Launcher) {
+    l.files = true
+    l.sum = .None
+    l.moved = false
+    l.renew()
 }
 
 const WHEEL_ROW: f32 = 44.0

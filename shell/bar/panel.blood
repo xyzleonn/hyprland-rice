@@ -1,0 +1,246 @@
+/// The launcher's window and the programs behind it. It is one more window in the loop of main.blood.
+namespace bar
+
+/// A program that answers one search.
+linear struct Worker { child: std.sys.IoChild, asked: str, since: u64, got: std.bytes.Bytes }
+
+struct Open { win: ui.Window, scene: ui.Scene<Key>, app: Launcher, fresh: bool, asked: str, due: Option<u64> }
+
+pub linear struct Panel {
+    open: Option<Open>
+    find: Option<Worker>
+    calc: Option<Worker>
+    icons: Icons
+    calculator: Vec<str>
+    home: str
+    data: Vec<str>       // folders such as /usr/share
+    apps: Vec<App>
+    read_at: Option<u64>
+}
+
+/// So long nothing has to be typed before files are searched.
+const PAUSE: u64 = 90_000_000
+const FIND_PATIENCE: u64 = 10_000_000_000
+const CALC_PATIENCE: u64 = 8_000_000_000
+/// Apps are not read again before.
+const APPS_FRESH: u64 = 5_000_000_000
+const RECENT: u64 = 12
+
+fn data_dirs() -> Vec<str> needs { std.sys.Env } {
+    let out: Vec<str> = [std.sys.Env.var("XDG_DATA_HOME") ?? home(".local/share")]
+    for d in (std.sys.Env.var("XDG_DATA_DIRS") ?? "/usr/local/share:/usr/share").split(":") {
+        if d.starts_with("/") { out.push(if d.ends_with("/") { d[0..d.len() - 1].clone() } else { d.clone() }) }
+    }
+    out
+}
+
+fn locale() -> str needs { std.sys.Env } {
+    for name in ["LC_ALL", "LC_MESSAGES", "LANG"] {
+        let v = std.sys.Env.var(name) ?? ""
+        if !v.is_empty() { return v }
+    }
+    ""
+}
+
+/// `icon` and `calculator` are this program's own commands.
+pub fn Panel.new(move icon: Vec<str>, move calculator: Vec<str>) -> Panel needs { std.sys.Env } {
+    let data = data_dirs()
+    Panel {
+        open: .None, find: .None, calc: .None, icons: Icons.new(icon, data.clone()), calculator: calculator
+        home: std.sys.Env.var("HOME") ?? "", data: data, apps: [], read_at: .None
+    }
+}
+
+pub fn Panel.is_open(p: Panel) -> bool { p.open is .Some(_) }
+
+@derive(std.Json)
+struct Remembered { recent: Vec<str> = [] }
+
+fn recent_path() -> str needs { std.sys.Env } { home(".local/state/rice/launcher.json") }
+
+/// The apps started last. At first those of the old launcher.
+fn read_recent() -> Vec<str> needs { std.sys.Env, std.sys.Fs } {
+    for path in [recent_path(), home(".local/state/rice/apps.json")] {
+        let .Some(text) = read_small(path, 1_000_000) else { continue }
+        let r = std.json.decode<Remembered>(text) catch { std.json.Bad { .. } => continue }
+        return r.recent.clone()
+    }
+    []
+}
+
+/// `id` in front, each one once.
+fn remembered(old: Vec<str>, id: str) -> Vec<str> {
+    let out: Vec<str> = [id.clone()]
+    for o in old { if o != id && out.len() < RECENT { out.push(o.clone()) } }
+    out
+}
+
+fn remember(id: str) needs { std.sys.Env, std.sys.Fs } {
+    let path = recent_path()
+    let text = std.json.encode(Remembered { recent: remembered(read_recent(), id) })
+    // not written: the order stays as it was, the app starts all the same
+    let _ = try std.sys.Fs.make_dir_all(home(".local/state/rice"))
+    let written = try std.sys.write_text("$path.new", text)
+    if written is .Ok(_) { let _ = try std.sys.Fs.rename("$path.new", path) }
+}
+
+/// Starts something that goes on without the shell. The first words are `setsid -f`, which ends at once.
+fn launch(words: Vec<str>) needs { std.sys.Process } {
+    let cmd = std.sys.command(words[0])
+    for i in 1..words.len() { cmd.args.push(words[i].clone()) }
+    let child = std.sys.spawn_io(cmd, std.sys.SpawnOptions { stdin: .Null, stdout: .Null, stderr: .Null, own_group: false, reset_sigpipe: true }) catch { std.sys.IoError { .. } => return }
+    let over = child.wait_within(500_000_000) catch { std.sys.IoError { .. } => .None }
+    if over is .Some(_) { let _ = try child.wait(); return }
+    match move child.detach() {
+        .Ok(_) => ()
+        .Err(e) => { let std.sys.IoDetachError { child: left, .. } = move e; left.abort() }
+    }
+}
+
+fn stop_worker(move w: Option<Worker>) needs { std.sys.Process } {
+    match move w {
+        .Some(old) => { let Worker { child, .. } = move old; child.abort() }
+        .None => ()
+    }
+}
+
+fn begin_worker(words: Vec<str>, asked: str) -> Option<Worker> needs { std.sys.Process, std.sys.Clock } {
+    let child = start(words) catch { std.sys.IoError { .. } => return .None }
+    .Some(Worker { child: child, asked: asked.clone(), since: std.sys.Clock.now(), got: std.bytes.Bytes.new() })
+}
+
+/// Opens the launcher, or closes it. An open one that is asked for files changes to them.
+pub fn Panel.toggle(mut p: Panel, files: bool, look: Look) needs { ui.WindowHost, ui.WaylandHost, std.sys.Host } {
+    if std.mem.take(mut p.open) is .Some(open) {
+        let o = open
+        let change = files && !o.app.files
+        if change { o.app.only_files(); o.scene.invalidate() }
+        p.open = .Some(o)
+        if !change { p.shut() }
+        return
+    }
+    let now = std.sys.Clock.now()
+    let old = if p.read_at is .Some(at) { now - at > APPS_FRESH } else { true }
+    if old { p.apps = read_apps(folders(p.data), languages(locale())); p.read_at = .Some(now) }
+    let windows = if ask("j/clients") is .Some(text) { read_windows(text) } else { [] }
+    let win = ui.Window.open_layer(1280.0, 800.0, "rice-launcher", .Dark, .FloatingPanel {}, ui.WaylandOptions {
+        r#layer: .Some(.Overlay), top: .Some(0), right: .Some(0), bottom: .Some(0), left: .Some(0), exclusive_zone: -1, keyboard: .Exclusive
+    })
+    if !win.is_open() { return }
+    let _ = win.font(TEXT_FACE, "Inter", 0)
+    let _ = win.font(ICON_FACE, "JetBrainsMono Nerd Font Propo", 0)
+    let app = Launcher.new(look, p.home, p.apps, read_recent(), windows, files)
+    p.open = .Some(Open { win: win, scene: ui.Scene.new<Key>(1280.0, 800.0), app: app, fresh: true, asked: "", due: .None })
+}
+
+fn folders(data: Vec<str>) -> Vec<str> {
+    let out: Vec<str> = []
+    for d in data { out.push("$d/applications") }
+    out
+}
+
+fn Panel.shut(mut p: Panel) needs { ui.WindowHost, std.sys.Process } {
+    stop_worker(std.mem.replace(mut p.find, .None))
+    stop_worker(std.mem.replace(mut p.calc, .None))
+    p.icons.forget_window()
+    if std.mem.take(mut p.open) is .Some(o) { let gone = o; gone.win.close() }
+}
+
+/// Starts what a new search needs, and ends what the last one did not get.
+fn Panel.search(mut p: Panel, mut o: Open) needs { std.sys.Host } {
+    let now = std.sys.Clock.now()
+    if o.app.q != o.asked {
+        o.asked = o.app.q.clone()
+        stop_worker(std.mem.replace(mut p.find, .None))
+        stop_worker(std.mem.replace(mut p.calc, .None))
+        o.due = if o.app.wants_files() { .Some(now + PAUSE) } else { .None }
+        if o.app.wants_sum() {
+            let words = p.calculator.clone()
+            words.push(o.asked.clone())
+            stop_worker(std.mem.replace(mut p.calc, begin_worker(words, o.asked)))
+        }
+    }
+    if o.due is .Some(at) {
+        if now >= at {
+            o.due = .None
+            let words = fd_words(p.home, o.asked)
+            if !words.is_empty() { stop_worker(std.mem.replace(mut p.find, begin_worker(words, o.asked))) }
+            if p.find is .None { o.app.take_hits(o.asked, []); o.scene.invalidate() }
+        }
+    }
+}
+
+/// Takes in what has been found.
+fn Panel.collect(mut p: Panel, mut o: Open) needs { std.sys.Host, ui.WindowHost } {
+    let now = std.sys.Clock.now()
+    match std.mem.replace(mut p.find, .None) {
+        .Some(w) => {
+            let job = move w
+            let more = read_now(mut job.child, mut job.got)
+            if more && now - job.since < FIND_PATIENCE { stop_worker(std.mem.replace(mut p.find, .Some(move job))) } else {
+                let Worker { child, asked, since: _, got } = move job
+                child.abort()
+                o.app.take_hits(asked, read_hits(got.view_of(), p.home, asked, HITS))
+                o.scene.invalidate()
+            }
+        }
+        .None => ()
+    }
+    match std.mem.replace(mut p.calc, .None) {
+        .Some(w) => {
+            let job = move w
+            let more = read_now(mut job.child, mut job.got)
+            for line in take_lines(mut job.got) { o.app.take_sum(line); o.scene.invalidate() }
+            if more && now - job.since < CALC_PATIENCE { stop_worker(std.mem.replace(mut p.calc, .Some(move job))) } else { let Worker { child, .. } = move job; child.abort() }
+        }
+        .None => ()
+    }
+    for i in o.app.top..std.num.min(o.app.top + SHOWN, o.app.list.len()) { p.icons.want(o.app.list[i].icon) }
+    if p.icons.collect(mut o.win) { o.app.icons = p.icons.ids.clone(); o.scene.invalidate() }
+}
+
+/// One turn of the loop: takes in, draws, waits a little for keys.
+pub fn Panel.round(mut p: Panel, look: Look) needs { ui.WindowHost, std.sys.Host } {
+    let .Some(open) = std.mem.take(mut p.open) else { return }
+    let o = open
+    if o.app.look != look { o.app.look = look; o.scene.invalidate() }
+    p.search(mut o)
+    p.collect(mut o)
+    let kind = o.scene.step_host(o.app, mut o.win)
+    if !(kind is .Idle) || o.win.has_pending_submit() { let _ = o.win.present(mut o.scene, kind, o.scene.wants_frame()) }
+    if o.fresh { o.fresh = false; o.scene.input(mut o.app, ui.Input.Key { key: .F { n: 24 }, mods: ui.Mods {} }) }
+    let events: Vec<ui.engine.HostEvent> = Vec.filled(32, EMPTY_EVENT)
+    let alive = o.win.poll_inputs(10, mut events, mut o.scene, mut o.app, ui.OutlineText {})
+    if alive && !o.app.closing { p.open = .Some(o); return }
+    let todo = o.app.todo.clone()
+    p.open = .Some(o)
+    p.shut()
+    if alive { if todo is .Some(act) { p.act(act) } }
+}
+
+fn Panel.act(p: Panel, act: Act) needs { std.sys.Host } {
+    match act {
+        .App { id } => {
+            for a in p.apps {
+                if a.id != id { continue }
+                let one = a.clone()
+                if !there(one.dir) { one.dir = "" }
+                launch(start_words(one))
+                remember(id)
+                return
+            }
+        }
+        .Window { address } => { let c = window_command(address); if !c.is_empty() { let _ = ask(c) } }
+        .Copy { text } => launch(["setsid", "-f", "wl-copy", "--", text.clone()])
+        .Open { path } => launch(["setsid", "-f", "xdg-open", path.clone()])
+        .AllFiles => ()
+    }
+}
+
+pub fn Panel.close(move p: Panel) needs { ui.WindowHost, std.sys.Process } {
+    p.shut()
+    let Panel { icons, find, calc, .. } = move p
+    stop_worker(move find)
+    stop_worker(move calc)
+    icons.close()
+}

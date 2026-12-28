@@ -175,6 +175,9 @@ fn run(move first: std.os.Fd, mut control: Control) -> u8 needs { ui.WindowHost,
     tools.ask(.Net)
     tools.ask(.Bluetooth)
 
+    let panel = Panel.new(["/proc/self/exe", "icon"], ["/proc/self/exe", "calc"])
+    defer { panel.close() }
+
     let bars: Vec<Bar> = []
     cover(mut bars, mut w)
     if bars.is_empty() && !w.monitors.is_empty() { return 2 }
@@ -203,7 +206,10 @@ fn run(move first: std.os.Fd, mut control: Control) -> u8 needs { ui.WindowHost,
         if refresh { w.refresh() }
 
         // orders from outside
-        for _ in control.take() {}
+        for order in control.take() {
+            match order { .Launcher { files } => panel.toggle(files, w.look) }
+        }
+        panel.round(w.look)
 
         // the system
         if sound.changed() { tools.ask(.Sound) }
@@ -226,6 +232,7 @@ fn run(move first: std.os.Fd, mut control: Control) -> u8 needs { ui.WindowHost,
         }
 
         // the bars
+        if bars.is_empty() && panel.is_open() { continue }
         if bars.is_empty() { std.sys.Clock.sleep(std.time.millis(200)); continue }
         if woken != bars[0].monitor {
             if wake is .Some(old) { let o = old; o.close() }
@@ -236,7 +243,7 @@ fn run(move first: std.os.Fd, mut control: Control) -> u8 needs { ui.WindowHost,
         }
         if wake is .Some(f) { let _ = f.rearm() }
         if called is .Some(f) { let _ = f.rearm() }
-        let wait: u64 = if bars.len() == 1 { 100 } else { 25 }
+        let wait: u64 = if panel.is_open() { 0 } else if bars.len() == 1 { 100 } else { 25 }
         let kept: Vec<Bar> = []
         let round = std.mem.take(mut bars)
         while !round.is_empty() {
