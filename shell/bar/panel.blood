@@ -4,7 +4,7 @@ namespace bar
 pub linear struct Panel { launcher: LauncherRun, quick: QuickRun, clips: ClipsRun, shots: ShotsRun }
 
 /// `icon`, `calculator` and `pictures` are this program's own commands.
-pub fn Panel.new(move icon: Vec<str>, move calculator: Vec<str>, move pictures: Vec<str>) -> Panel needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
+pub fn Panel.new(move icon: Vec<str>, move calculator: Vec<str>, move pictures: Vec<str>) -> Panel needs { std.sys.Env, std.sys.Fs } {
     Panel { launcher: LauncherRun.new(icon, calculator), quick: QuickRun.new(), clips: ClipsRun.new(pictures), shots: ShotsRun.new() }
 }
 

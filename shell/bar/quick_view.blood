@@ -44,8 +44,8 @@ fn volume_view(q: Quick, mut v: ui.View<Tap>) {
         }
         v.row("slider", ui.Box { w: .Fixed(SLIDER_W), h: .Fixed(28.0), align: .Center }) { mut v =>
             v.on_drag() { d => .Some(Tap.Level { to: (d.x - d.rect.x) / d.rect.w }) }
-            if filled > 0.0 { v.row("fill", ui.Box { w: .Fixed(filled), h: .Fixed(6.0), style: fill }) { mut v => } }
-            if filled < SLIDER_W { v.row("rest", ui.Box { w: .Fixed(SLIDER_W - filled), h: .Fixed(6.0), style: rest }) { mut v => } }
+            if filled > 0.0 { v.row("fill", ui.Box { w: .Fixed(filled), h: .Fixed(6.0), style: fill }) { mut _v => } }
+            if filled < SLIDER_W { v.row("rest", ui.Box { w: .Fixed(SLIDER_W - filled), h: .Fixed(6.0), style: rest }) { mut _v => } }
         }
         v.text_box("percent", "${s.percent} %", .Fixed(42.0), .Fixed(18.0), number)
     }
