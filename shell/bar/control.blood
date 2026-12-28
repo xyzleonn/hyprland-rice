@@ -1,0 +1,101 @@
+/// Orders from outside: `rice-shell launcher` tells the running shell to open the launcher.
+namespace bar
+
+@derive(Copy, Eq, Show)
+pub enum Ask {
+    Launcher { files: bool }
+}
+
+pub fn parse_ask(line: str) -> Option<Ask> {
+    if line == "launcher" { return .Some(Ask.Launcher { files: false }) }
+    if line == "launcher files" { return .Some(Ask.Launcher { files: true }) }
+    .None
+}
+
+/// Somebody who connected, and what they said so far.
+linear struct Caller { fd: std.os.Fd, said: std.bytes.Bytes, since: u64 }
+
+/// The socket of the running shell. Nothing here waits.
+pub linear struct Control { path: str, socket: std.os.Fd, callers: Vec<Caller> }
+
+/// No order is longer.
+const LONGEST: u64 = 200
+/// How long a caller may take, and how long the shell may take to answer.
+const SECOND_TO_SPEAK: u64 = 1_000_000_000
+
+/// Only call this while no other shell runs: a socket that is there is a left-over.
+pub fn Control.open(path: str) -> Option<Control> needs { std.sys.Unix, std.sys.Net, std.sys.Fs } {
+    std.sys.Fs.remove(path) catch { std.sys.IoError { .. } => () }
+    let socket = std.sys.Unix.listen_with_mode(path, 8, 0o600) catch { std.sys.IoError { .. } => return .None }
+    std.sys.Net.set_nonblocking(socket, true) catch { std.sys.IoError { .. } => { std.sys.Net.close_quiet(move socket); return .None } }
+    .Some(Control { path: path.clone(), socket: socket, callers: Vec.new_linear() })
+}
+
+pub fn Control.fd(c: Control) -> i32 { c.socket.borrow().raw_fd() }
+
+/// The orders that have arrived. Each caller gets `ok` or `what?`.
+pub fn Control.take(mut c: Control) -> Vec<Ask> needs { std.sys.Unix, std.sys.Net, std.sys.Clock } {
+    let now = std.sys.Clock.now()
+    for _ in 0..8u64 {
+        let fd = std.sys.Unix.accept(c.socket) catch { std.sys.IoError { .. } => break }
+        std.sys.Net.set_nonblocking(fd, true) catch { std.sys.IoError { .. } => { std.sys.Net.close_quiet(move fd); continue } }
+        c.callers.push_linear(Caller { fd: fd, said: std.bytes.Bytes.new(), since: now })
+    }
+    let asks: Vec<Ask> = []
+    let left: Vec<Caller> = Vec.new_linear()
+    while !c.callers.is_empty_linear() {
+        let .Ok(who) = try c.callers.pop_linear() else { break }
+        let gone = false
+        loop {
+            let n = std.sys.Net.recv(who.fd, mut who.said) catch {
+                std.sys.IoError { kind, .. } => { if !(kind is .WouldBlock) { gone = true }; break }
+            }
+            if n == 0 { gone = true; break }
+            if who.said.len() > LONGEST { gone = true; break }
+        }
+        for line in take_lines(mut who.said) {
+            let known = parse_ask(line)
+            if known is .Some(a) { asks.push(a) }
+            let answer = if known is .None { "what?\n" } else { "ok\n" }
+            std.sys.Net.send(who.fd, std.bytes.of_str(answer)) catch { std.sys.IoError { .. } => gone = true }
+        }
+        if gone || now - who.since > SECOND_TO_SPEAK {
+            let Caller { fd, .. } = move who
+            std.sys.Net.close_quiet(move fd)
+        } else { left.push_linear(move who) }
+    }
+    std.Vec.drain_with(std.mem.replace(mut c.callers, move left)) { move w => let Caller { fd, .. } = move w; std.sys.Net.close_quiet(move fd) }
+    asks
+}
+
+pub fn Control.close(move c: Control) needs { std.sys.Net, std.sys.Fs } {
+    let Control { path, socket, callers } = move c
+    std.Vec.drain_with(move callers) { move w => let Caller { fd, .. } = move w; std.sys.Net.close_quiet(move fd) }
+    std.sys.Net.close_quiet(move socket)
+    std.sys.Fs.remove(path) catch { std.sys.IoError { .. } => () }
+}
+
+/// Passes an order on to the running shell. 0 if it was taken, 1 if none runs or it does not answer.
+pub fn tell(path: str, words: Vec<str>) -> u8 needs { std.sys.Unix, std.sys.Net, std.sys.Clock } {
+    let fd = std.sys.Unix.connect(path) catch { std.sys.IoError { .. } => return 1 }
+    defer { std.sys.Net.close_quiet(move fd) }
+    let line = std.text.join(words, " ")
+    line.push("\n")
+    std.sys.Net.send(fd, std.bytes.of_str(line)) catch { std.sys.IoError { .. } => return 1 }
+    std.sys.Net.set_nonblocking(fd, true) catch { std.sys.IoError { .. } => return 1 }
+    let began = std.sys.Clock.now()
+    let answer = std.bytes.Bytes.new()
+    while std.sys.Clock.now() - began < SECOND_TO_SPEAK {
+        let n = std.sys.Net.recv(fd, mut answer) catch {
+            std.sys.IoError { kind, .. } => {
+                if !(kind is .WouldBlock) { return 1 }
+                std.sys.Clock.sleep(std.time.millis(2))
+                continue
+            }
+        }
+        let text = answer.to_str() catch { Malformed { .. } => return 1 }
+        if text == "ok\n" { return 0 }
+        if n == 0 { return 1 }
+    }
+    1
+}

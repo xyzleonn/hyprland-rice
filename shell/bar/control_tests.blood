@@ -1,0 +1,40 @@
+namespace bar
+
+test "an order is one known line" {
+    assert parse_ask("launcher") == .Some(Ask.Launcher { files: false })
+    assert parse_ask("launcher files") == .Some(Ask.Launcher { files: true })
+    for bad in ["", "launcher x", " launcher", "x".repeat(5000)] { assert parse_ask(bad) is .None }
+}
+
+fn say_to(path: str, text: str) -> std.os.Fd needs { std.sys.Unix, std.sys.Net } fails { std.sys.IoError } {
+    let fd = std.sys.Unix.connect(path)?
+    errdefer { std.sys.Net.close_quiet(move fd) }
+    std.sys.Net.send(fd, std.bytes.of_str(text))?
+    fd
+}
+
+test "orders arrive, and nobody holds the shell up" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("rc")?
+        defer { dir.close() catch { std.sys.IoError { .. } => () } }
+        let path = dir.join("s")?
+        std.sys.write_text(path, "left over")?
+        let .Some(c) = Control.open(path) else { assert false; return }
+        defer { c.close() }
+        assert c.take().is_empty()
+        let silent = say_to(path, "")?
+        defer { std.sys.Net.close_quiet(move silent) }
+        let both = say_to(path, "launcher\nlauncher files\n")?
+        defer { std.sys.Net.close_quiet(move both) }
+        let slow = say_to(path, "laun")?
+        defer { std.sys.Net.close_quiet(move slow) }
+        let long = say_to(path, "x".repeat(5000))?
+        defer { std.sys.Net.close_quiet(move long) }
+        let began = std.sys.Clock.now()
+        assert c.take() == [Ask.Launcher { files: false }, Ask.Launcher { files: true }]
+        std.sys.Net.send(slow, std.bytes.of_str("cher\n"))?
+        assert c.take() == [Ask.Launcher { files: false }]
+        assert std.sys.Clock.now() - began < 100_000_000
+        assert tell("$path-none", ["launcher"]) == 1
+    }
+}

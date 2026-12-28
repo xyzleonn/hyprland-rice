@@ -2,5 +2,5 @@
 Package {
     name: "bar"
     entry: "bar.main"
-    deps: [Dep { name: "ui", allow_ffi: true }]
+    deps: [Dep { name: "ui", allow_ffi: true }, Dep { name: "calc", caps: [.Fs] }]
 }

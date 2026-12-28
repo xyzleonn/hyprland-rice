@@ -38,21 +38,23 @@ Known gap: Blood's UI library cannot draw emoji, and draws Chinese, Japanese and
 
 `shell/vendor/` holds a pinned copy of Blood's UI library, see the README there.
 
-## Pilot: calc
+## Calculator
 
-A port of `hypr/scripts/calc` to Blood. It is a pilot: the launcher still runs the Python script.
+`shell/calc/` is `hypr/scripts/calc` in Blood, built into the shell. The old launcher still runs the Python script. It needs `curl` for currency rates.
 
 ```bash
-cd rice/blood/calc && blood build calc.main -o /tmp/calc
+rice-shell calc '3 usd in eur'
 ```
 
 Run the calculator's tests against the build, from the repository root:
 
 ```bash
-RICE_CALC=/tmp/calc python3 -B rice/tests/test_launcher.py Calc
+printf '#!/bin/sh\nexec "%s/shell/out/rice-shell" calc "$@"\n' "$PWD" > /tmp/calc-test && chmod +x /tmp/calc-test
 ```
 
-Needs Clang 16+ to build, and `curl` at run time for currency rates.
+```bash
+RICE_CALC=/tmp/calc-test python3 -B rice/tests/test_launcher.py Calc
+```
 
 Known differences from the Python script:
 

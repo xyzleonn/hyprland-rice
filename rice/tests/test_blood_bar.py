@@ -157,6 +157,27 @@ class BloodBar(unittest.TestCase):
         self.hypr.close()
         self.assertEqual(self.bar.wait(5), 0)
 
+    def tell(self, *words):
+        return subprocess.run([str(SHELL), *words], env=self.bar_env, capture_output=True, text=True, timeout=5)
+
+    def test_orders(self):
+        self.assertEqual(self.tell("launcher").returncode, 0)
+        r = self.tell("launcher", "nonsense")
+        self.assertEqual((r.returncode, "usage" in r.stderr), (2, True))
+        # killed, it leaves its socket behind
+        self.bar.kill()
+        self.bar.wait(5)
+        self.assertTrue((self.dir / "run/rice-shell.sock").exists())
+        began = time.monotonic()
+        self.assertEqual(self.tell("launcher").returncode, 1)
+        self.assertLess(time.monotonic() - began, 1.2)
+        again = self.start([str(SHELL)], self.bar_env)
+        self.hypr.pid = again.pid
+        self.assertTrue(wait(lambda: self.tell("launcher").returncode == 0), "a left-over socket is in the way")
+
+    def test_calculator(self):
+        self.assertEqual(json.loads(self.tell("calc", "2+3").stdout.splitlines()[0])["copy"], "5")
+
     def test_hyprland_does_not_answer(self):
         self.hypr.silent = True
         self.hypr.send("workspacev2>>3,3")
