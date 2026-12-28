@@ -1,0 +1,224 @@
+namespace bar
+
+fn panel() -> Quick {
+    let q = Quick.new(Look.fallback())
+    q.take_speakers([Speaker { name: "a", title: "A", percent: 45, muted: false, chosen: true }, Speaker { name: "b", title: "B", percent: 10, muted: false, chosen: false }])
+    q.take_net(.Some(true), [
+        Network { name: "Home", strength: 90, lock: .Password, active: true, saved: true }
+        Network { name: "Work", strength: 80, lock: .Password, active: false, saved: true }
+        Network { name: "New", strength: 70, lock: .Password, active: false, saved: false }
+        Network { name: "Cafe", strength: 60, lock: .Open, active: false, saved: false }
+        Network { name: "School", strength: 50, lock: .Login, active: false, saved: false }
+    ])
+    q.take_bluetooth(.Some(true), [Gadget { address: "A1", name: "Buds", connected: true }, Gadget { address: "B2", name: "Mouse", connected: false }])
+    q
+}
+
+fn deeds(mut q: Quick) -> Vec<Deed> { std.mem.take(mut q.todo) }
+
+fn change(c: Change) -> Vec<Deed> { [Deed.Change { change: c.clone() }] }
+
+fn row(mut q: Quick, list: Target, at: u64) {
+    q.press(.Hit { target: list })
+    q.press(.Hit { target: .Row { at: at } })
+}
+
+test "volume by slider and arrows" {
+    let q = panel()
+    q.press(.Level { to: 0.5 })
+    assert deeds(mut q) == change(.Volume { percent: 50 })
+    q.press(.Level { to: 0.504 })
+    assert deeds(mut q).is_empty()
+    q.press(.Level { to: -3.0 })
+    assert deeds(mut q) == change(.Volume { percent: 0 })
+    q.press(.Level { to: 7.0 })
+    assert deeds(mut q) == change(.Volume { percent: 100 })
+    q.press(.Right)
+    assert deeds(mut q).is_empty()
+    q.press(.Left)
+    assert deeds(mut q) == change(.Volume { percent: 95 })
+    q.press(.Hit { target: .Volume })
+    assert deeds(mut q) == change(.Mute) && q.speakers[0].muted
+}
+
+test "keys walk the panel and open lists" {
+    let q = panel()
+    assert q.targets().len() == 11
+    q.press(.Up)
+    assert q.targets()[q.chosen] == .Session { what: .PowerOff }
+    q.press(.Down)
+    q.press(.Down)
+    q.press(.Enter)
+    assert q.shown == .Outputs && q.chosen == 0
+    q.press(.Down)
+    q.press(.Enter)
+    assert q.shown == .Main && q.targets()[q.chosen] == .Outputs && q.speakers[1].chosen
+    assert deeds(mut q) == change(.Speaker { name: "b" })
+    q.press(.Escape)
+    assert q.closing
+}
+
+test "choosing a network" {
+    let q = panel()
+    row(mut q, .WifiList, 0)
+    assert deeds(mut q).is_empty()
+    q.press(.Hit { target: .Row { at: 1 } })
+    assert deeds(mut q) == change(.Join { name: "Work" })
+    q.press(.Hit { target: .Row { at: 3 } })
+    assert deeds(mut q) == change(.JoinNew { name: "Cafe" })
+    q.press(.Hit { target: .Row { at: 4 } })
+    assert deeds(mut q).is_empty() && q.error == "Set this one up with nmtui."
+    q.press(.Hit { target: .Row { at: 2 } })
+    assert deeds(mut q).is_empty() && q.asking == .Some("New") && q.error == ""
+}
+
+test "typing a password" {
+    let q = panel()
+    row(mut q, .WifiList, 2)
+    q.press(.Enter)
+    assert deeds(mut q).is_empty()
+    q.press(.Add { text: "pa ss" })
+    q.press(.Add { text: "wö\n" })
+    q.press(.Erase)
+    assert q.secret == "pa ssw"
+    q.press(.Down)
+    q.press(.Left)
+    assert deeds(mut q).is_empty()
+    q.press(.Enter)
+    assert deeds(mut q) == [Deed.Password { name: "New", secret: "pa ssw" }]
+    assert q.secret == "" && q.asking == .None && q.busy == .Some("New")
+    q.done(.JoinNew { name: "New" }, false, true)
+    assert q.error == "Could not join New. Check the password." && q.asking == .Some("New") && q.busy == .None
+    q.press(.Add { text: "x" })
+    q.press(.Escape)
+    assert q.secret == "" && q.asking == .None && q.shown == .Wifi && !q.closing
+    q.press(.Hit { target: .Row { at: 2 } })
+    q.press(.Add { text: "secret" })
+    q.press(.Close)
+    assert q.secret == "" && q.closing
+}
+
+test "the chosen network stays chosen when the list changes" {
+    let q = panel()
+    q.press(.Hit { target: .WifiList })
+    q.press(.Down)
+    q.press(.Down)
+    let again = q.networks.clone()
+    let first = again[0].clone()
+    let third = again[2].clone()
+    again[0] = third
+    again[2] = first
+    q.take_net(.Some(true), again)
+    assert q.chosen == 0 && q.networks[q.chosen].name == "New"
+}
+
+test "choosing a Bluetooth device" {
+    let q = panel()
+    row(mut q, .BluetoothList, 0)
+    assert deeds(mut q) == change(.Disconnect { address: "A1" })
+    q.press(.Hit { target: .Row { at: 1 } })
+    assert deeds(mut q) == change(.Connect { address: "B2" }) && q.busy == .Some("Mouse")
+    q.done(.Connect { address: "B2" }, false, false)
+    assert q.error == "Could not connect Mouse."
+    q.press(.Hit { target: .Pair })
+    assert deeds(mut q) == [Deed.Pair] && q.closing
+}
+
+test "power switches" {
+    let q = panel()
+    q.press(.Hit { target: .Wifi })
+    q.press(.Hit { target: .Bluetooth })
+    q.press(.Hit { target: .Night })
+    assert deeds(mut q) == [Deed.Change { change: .WifiPower { on: false } }, Deed.Change { change: .BluetoothPower { on: false } }, Deed.Night]
+    assert q.wifi_on == .Some(false) && q.night
+}
+
+test "leaving needs a second press" {
+    let q = panel()
+    q.press(.Hit { target: .Session { what: .Restart } })
+    assert deeds(mut q).is_empty() && q.armed == .Some(.Restart)
+    q.now = 5_000_000_000
+    q.press(.Hit { target: .Session { what: .Restart } })
+    assert deeds(mut q).is_empty()
+    q.now = 8_000_000_000
+    q.press(.Hit { target: .Session { what: .PowerOff } })
+    assert deeds(mut q).is_empty()
+    q.press(.Hit { target: .Session { what: .PowerOff } })
+    assert deeds(mut q) == [Deed.Session { what: .PowerOff }] && q.closing
+    let l = panel()
+    l.press(.Hit { target: .Session { what: .Lock } })
+    assert deeds(mut l) == [Deed.Session { what: .Lock }]
+}
+
+test "nothing is chosen for you when devices arrive" {
+    let q = panel()
+    assert q.targets()[q.chosen] == .Volume
+    q.press(.Down)
+    q.take_speakers(q.speakers.clone())
+    assert q.targets()[q.chosen] == .Outputs
+}
+
+test "what the computer does not have" {
+    let q = Quick.new(Look.fallback())
+    assert q.targets()[0] == .Night && q.targets().len() == 5
+    q.press(.Right)
+    q.press(.Level { to: 0.5 })
+    q.press(.Enter)
+    assert deeds(mut q) == [Deed.Night]
+}
+
+test "long lists scroll" {
+    let q = panel()
+    let many: Vec<Network> = []
+    for i in 0..30u64 { many.push(Network { name: "n$i", strength: 1, lock: .Open, active: false, saved: false }) }
+    q.take_net(.Some(true), many)
+    assert !q.set_height(1080.0) && q.rows() == 8
+    assert q.set_height(480.0) && q.rows() == 7
+    assert q.set_height(300.0) && q.rows() == 2
+    q.press(.Hit { target: .WifiList })
+    q.press(.Up)
+    assert q.chosen == 29 && q.top == 28
+}
+
+test "waiting changes: only the last volume counts" {
+    let queue: Vec<Todo> = []
+    for p in 0..10u64 { enqueue(mut queue, Todo { change: .Volume { percent: p }, secret: "", asked: false, new_profile: false }) }
+    enqueue(mut queue, Todo { change: .Mute, secret: "", asked: false, new_profile: false })
+    enqueue(mut queue, Todo { change: .Volume { percent: 70 }, secret: "", asked: false, new_profile: false })
+    assert queue.len() == 2 && queue[0].change == .Volume { percent: 70 } && queue[1].change == .Mute
+}
+
+struct SeenQuick { q: Quick }
+
+fn draw_seen_quick(s: SeenQuick, mut v: ui.View<Tap>) { draw_quick(s.q, mut v) }
+
+fn inside(q: Quick, w: f32, h: f32, id: ui.Id) -> bool {
+    let s = SeenQuick { q: q.clone() }
+    let scene = ui.Scene.open<Tap>(256, w, h)
+    let sh = ui.FakeShell {}
+    // twice: text is measured in the first round
+    let _ = scene.step_with(s, mut sh, ui.OutlineText {}, draw_seen_quick)
+    scene.invalidate()
+    let _ = scene.step_with(s, mut sh, ui.OutlineText {}, draw_seen_quick)
+    let .Some(r) = scene.rect_of(id) else { return false }
+    r.w > 0.0 && r.h > 0.0 && r.x >= 0.0 && r.x + r.w <= w && r.y >= 52.0 && r.y + r.h <= h
+}
+
+test "the whole panel fits on a low screen too" {
+    let panel_id = ui.key("all").child("place").child("panel")
+    for (w, h) in [(1920.0f32, 1080.0f32), (853.0f32, 480.0f32)] {
+        let q = panel()
+        let _ = q.set_height(h)
+        assert inside(q, w, h, panel_id)
+        assert inside(q, w, h, panel_id.child("session"))
+        row(mut q, .WifiList, 2)
+        q.press(.Add { text: "hunter2" })
+        assert inside(q, w, h, password_id())
+        assert inside(q, w, h, panel_id)
+    }
+}
+
+test "the password is drawn as dots" {
+    assert dots("pö x") == "●●●●"
+    assert dots("") == ""
+}

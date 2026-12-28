@@ -1,0 +1,450 @@
+/// The programs behind the quick panel, the night light, and the panel's window.
+namespace bar
+
+/// Fixed texts: nothing that was read or typed ever goes into them.
+const READ_SOUND: str = "LC_ALL=C.UTF-8 pactl list sinks; echo ==; pactl get-default-sink"
+const READ_NET: str = "export LC_ALL=C.UTF-8; nmcli radio wifi; echo ==; nmcli -t -f TYPE device; echo ==; nmcli -t -f IN-USE,SIGNAL,SECURITY,SSID device wifi list; echo ==; nmcli -t -f TYPE,NAME connection show"
+const READ_BLUETOOTH: str = "bluetoothctl show; echo ==; bluetoothctl devices Paired; echo ==; bluetoothctl devices Connected"
+
+const SECOND_NS: u64 = 1_000_000_000
+const SCAN_EVERY: u64 = 10_000_000_000
+
+/// What reads the state of a part.
+linear struct Read { part: Part, child: std.sys.IoChild, since: u64, got: std.bytes.Bytes }
+
+/// A change that waits for its turn. `asked` is true if a password was typed for it.
+struct Todo { change: Change, secret: str, asked: bool, new_profile: bool }
+
+/// A change that runs.
+linear struct Doing { change: Change, asked: bool, new_profile: bool, child: std.sys.IoChild, since: u64 }
+
+/// Turning the night light on or off. Tried again if `hyprsunset` is not there yet.
+linear struct Night { child: std.sys.IoChild, since: u64 }
+
+fn part_of(c: Change) -> Part {
+    match c {
+        .Volume { .. } => .Sound
+        .Mute => .Sound
+        .Speaker { .. } => .Sound
+        .WifiPower { .. } => .Net
+        .Join { .. } => .Net
+        .JoinNew { .. } => .Net
+        .Forget { .. } => .Net
+        .BluetoothPower { .. } => .Bluetooth
+        .Connect { .. } => .Bluetooth
+        .Disconnect { .. } => .Bluetooth
+    }
+}
+
+/// Behind the ones that wait. Only the last volume counts.
+fn enqueue(mut queue: Vec<Todo>, t: Todo) {
+    if t.change is .Volume { .. } {
+        for i in 0..queue.len() {
+            if queue[i].change is .Volume { .. } { queue[i] = t.clone(); return }
+        }
+    }
+    queue.push(t.clone())
+}
+
+/// Joining and connecting take long, the rest is quick.
+fn patience(c: Change) -> u64 {
+    match c {
+        .Join { .. } => 40 * SECOND_NS
+        .JoinNew { .. } => 40 * SECOND_NS
+        .Connect { .. } => 35 * SECOND_NS
+        .Disconnect { .. } => 15 * SECOND_NS
+        _ => 5 * SECOND_NS
+    }
+}
+
+fn night_path() -> str needs { std.sys.Env } { home(".local/state/rice/night") }
+
+fn load_night() -> Option<bool> needs { std.sys.Env, std.sys.Fs } {
+    match small(night_path()) {
+        "on" => .Some(true)
+        "off" => .Some(false)
+        _ => .None
+    }
+}
+
+fn save_night(on: bool) needs { std.sys.Env, std.sys.Fs } {
+    // not written: it is off again after the next login
+    let _ = try std.sys.Fs.make_dir_all(home(".local/state/rice"))
+    let _ = try std.sys.write_text(night_path(), if on { "on\n" } else { "off\n" })
+}
+
+@derive(std.Json)
+struct NightSettings { nightTemp: u64 = 4000 }
+
+fn night_words(on: bool) -> Vec<str> needs { std.sys.Env, std.sys.Fs } {
+    if !on { return ["hyprctl", "hyprsunset", "identity"] }
+    let s = std.json.decode<NightSettings>(small(home(".config/rice/settings.json"))) catch { std.json.Bad { .. } => NightSettings {} }
+    let kelvin = std.num.clamp(s.nightTemp, 1000, 6500)
+    ["hyprctl", "hyprsunset", "temperature", "$kelvin"]
+}
+
+/// `setsid -f`, then a fixed line for the shell: the panel has time to go away first.
+fn leave_words(what: Leave) -> Vec<str> {
+    let line = match what {
+        .Lock => return ["setsid", "-f", "loginctl", "lock-session"]
+        .LogOff => "sleep 0.4; exec hyprshutdown -t 'See you soon'"
+        .Restart => "sleep 0.4; exec hyprshutdown -t Rebooting --post-cmd 'systemctl reboot'"
+        .PowerOff => "sleep 0.4; exec hyprshutdown -t 'Good night' --post-cmd 'systemctl poweroff'"
+    }
+    ["setsid", "-f", "sh", "-c", line]
+}
+
+fn tell_user(title: str) needs { std.sys.Process } { launch(["setsid", "-f", "notify-send", "-a", "rice", "--", title.clone()]) }
+
+fn pair_words() -> Vec<str> needs { std.sys.Env, std.sys.Fs } {
+    let terminal = read_terminal(small(home(".config/rice/settings.json")))
+    ["setsid", "-f", terminal, "bluetoothctl"]
+}
+
+@derive(std.Json)
+struct TerminalSetting { terminal: str = "foot" }
+
+fn read_terminal(json: str) -> str {
+    let s = std.json.decode<TerminalSetting>(json) catch { std.json.Bad { .. } => return "foot" }
+    if s.terminal.trim().is_empty() { "foot" } else { s.terminal.trim().clone() }
+}
+
+fn spawn_change(words: Vec<str>, secret: str) -> std.sys.IoChild needs { std.sys.Process } fails { std.sys.IoError } {
+    let cmd = std.sys.command(words[0])
+    for i in 1..words.len() { cmd.args.push(words[i].clone()) }
+    let input: std.sys.StdinMode = if secret.is_empty() { .Null } else { .Pipe }
+    let child = std.sys.spawn_io(cmd, std.sys.SpawnOptions { stdin: input, stdout: .Null, stderr: .Null, own_group: true, reset_sigpipe: true })?
+    if !secret.is_empty() {
+        // if it ended already there is nothing to tell it
+        let _ = try child.write_all(std.bytes.of_str("$secret\n"))
+        child.close_stdin()
+    }
+    child
+}
+
+pub linear struct QuickRun {
+    open: Option<Sheet<Quick, Tap>>
+    last: Quick                    // what was there when it was closed
+    reads: Vec<Read>
+    again: Vec<Part>
+    queue: Vec<Todo>
+    doing: Vec<Doing>
+    changed: Vec<Part>             // for the bar
+    next_output: bool
+    night: Option<Night>
+    night_on: bool
+    night_tries: u64
+    night_due: u64
+    scanned: u64
+    focused: Option<str>           // the password row that has the keys
+}
+
+pub fn QuickRun.new() -> QuickRun needs { std.sys.Env, std.sys.Fs } {
+    let last = Quick.new(Look.fallback())
+    let kept = load_night()
+    let on = kept ?? false
+    last.night = on
+    QuickRun {
+        open: .None, last: last, reads: Vec.new_linear(), again: [], queue: [], doing: Vec.new_linear(), changed: []
+        next_output: false, night: .None, night_on: on, night_tries: if kept is .Some(_) { 5 } else { 0 }, night_due: 0, scanned: 0, focused: .None
+    }
+}
+
+pub fn QuickRun.is_open(r: QuickRun) -> bool { r.open is .Some(_) }
+
+fn QuickRun.read(mut r: QuickRun, part: Part) needs { std.sys.Process, std.sys.Clock } {
+    for j in r.reads.view_linear() {
+        if j.part == part {
+            if !r.again.contains(part) { r.again.push(part) }
+            return
+        }
+    }
+    let script = match part {
+        .Sound => READ_SOUND
+        .Net => READ_NET
+        .Bluetooth => READ_BLUETOOTH
+        .Action => return
+    }
+    let child = start(["sh", "-c", script]) catch { std.sys.IoError { .. } => return }
+    r.reads.push_linear(Read { part: part, child: child, since: std.sys.Clock.now(), got: std.bytes.Bytes.new() })
+}
+
+/// Something in the system is different.
+pub fn QuickRun.heard(mut r: QuickRun, part: Part) needs { std.sys.Process, std.sys.Clock } {
+    if r.is_open() { r.read(part) }
+}
+
+/// Opens the panel with the list `shown`, or changes to it. False if the window cannot open.
+pub fn QuickRun.show(mut r: QuickRun, look: Look, shown: Shown) -> bool needs { ui.WindowHost, ui.WaylandHost, std.sys.Host } {
+    if std.mem.take(mut r.open) is .Some(open) {
+        let s = open
+        s.app.look = look
+        if shown != .Main { s.app.press(.Hit { target: match shown { .Outputs => .Outputs, .Wifi => .WifiList, _ => .BluetoothList } }) }
+        s.scene.invalidate()
+        r.open = .Some(s)
+        return true
+    }
+    let app = r.last.clone()
+    app.reopen(look)
+    app.night = r.night_on
+    if shown != .Main { app.shown = shown }
+    let .Some(sheet) = open_sheet("rice-quick", move app) else { return false }
+    r.open = .Some(sheet)
+    r.focused = .None
+    r.read(.Sound)
+    r.read(.Net)
+    r.read(.Bluetooth)
+    r.scanned = std.sys.Clock.now()
+    true
+}
+
+pub fn QuickRun.toggle(mut r: QuickRun, look: Look) -> bool needs { ui.WindowHost, ui.WaylandHost, std.sys.Host } {
+    if r.is_open() { r.shut(); return true }
+    r.show(look, .Main)
+}
+
+pub fn QuickRun.shut(mut r: QuickRun) needs { ui.WindowHost } {
+    if std.mem.take(mut r.open) is .Some(s) {
+        let gone = s
+        gone.app.secret = ""
+        gone.app.asking = .None
+        r.last = gone.app.clone()
+        gone.win.close()
+    }
+}
+
+/// The night light on or off, as `rice-shell night` does it.
+pub fn QuickRun.switch_night(mut r: QuickRun) needs { std.sys.Env, std.sys.Fs, ui.WindowHost } {
+    r.set_night(!r.night_on)
+    if std.mem.take(mut r.open) is .Some(open) {
+        let s = open
+        s.app.night = r.night_on
+        s.scene.invalidate()
+        r.open = .Some(s)
+    }
+}
+
+fn QuickRun.set_night(mut r: QuickRun, on: bool) needs { std.sys.Env, std.sys.Fs } {
+    r.night_on = on
+    r.last.night = on
+    save_night(on)
+    r.night_tries = 5
+    r.night_due = 0
+}
+
+fn QuickRun.run_night(mut r: QuickRun) needs { std.sys.Host } {
+    let now = std.sys.Clock.now()
+    match std.mem.replace(mut r.night, .None) {
+        .Some(n) => {
+            let job = move n
+            let over = job.child.try_wait() catch { std.sys.IoError { .. } => .None }
+            if over is .None && now - job.since < 5 * SECOND_NS { stop_night(std.mem.replace(mut r.night, .Some(move job))) } else {
+                if over is .Some(status) && status == (std.sys.Exit.Code { code: 0 }) { r.night_tries = 0 } else { r.night_due = now + 2 * SECOND_NS }
+                stop_night(.Some(move job))
+            }
+        }
+        .None => {
+            if r.night_tries == 0 || now < r.night_due { return }
+            r.night_tries -= 1
+            let child = spawn_change(night_words(r.night_on), "") catch { std.sys.IoError { .. } => return }
+            stop_night(std.mem.replace(mut r.night, .Some(Night { child: child, since: now })))
+        }
+    }
+}
+
+fn stop_night(move n: Option<Night>) needs { std.sys.Process } {
+    match move n {
+        .Some(old) => { let Night { child, .. } = move old; child.abort() }
+        .None => ()
+    }
+}
+
+/// Chooses the output after the one in use.
+pub fn QuickRun.cycle_output(mut r: QuickRun) needs { std.sys.Process, std.sys.Clock } {
+    r.next_output = true
+    r.read(.Sound)
+}
+
+fn QuickRun.cycle(mut r: QuickRun, speakers: Vec<Speaker>) needs { std.sys.Process } {
+    r.next_output = false
+    if speakers.len() < 2 { return }
+    let at: u64 = 0
+    for i in 0..speakers.len() { if speakers[i].chosen { at = i } }
+    let next = speakers[(at + 1) % speakers.len()].clone()
+    enqueue(mut r.queue, Todo { change: .Speaker { name: next.name.clone() }, secret: "", asked: false, new_profile: false })
+    tell_user(next.title)
+}
+
+fn QuickRun.busy_with(r: QuickRun, part: Part) -> bool {
+    for t in r.queue { if part_of(t.change) == part { return true } }
+    for d in r.doing.view_linear() { if part_of(d.change) == part { return true } }
+    false
+}
+
+fn QuickRun.take(mut r: QuickRun, part: Part, text: str) needs { std.sys.Process } {
+    let parts = sections(text)
+    match part {
+        .Sound => {
+            if parts.len() < 2 { return }
+            let speakers = read_speakers(parts[0], parts[1].trim().clone())
+            if r.next_output { r.cycle(speakers) }
+            // while a change is on its way this is older than what the panel shows
+            if r.busy_with(.Sound) { return }
+            if std.mem.take(mut r.open) is .Some(open) {
+                let s = open
+                s.app.take_speakers(speakers)
+                s.scene.invalidate()
+                r.open = .Some(s)
+            }
+        }
+        .Net => {
+            if parts.len() < 4 { return }
+            let has = for line in parts[1].lines() { if line == "wifi" { break true } } else { false }
+            let radio = parts[0].trim().clone()
+            let on: Option<bool> = if has && radio == "enabled" { .Some(true) } else if has && radio == "disabled" { .Some(false) } else { .None }
+            if r.busy_with(.Net) { return }
+            if std.mem.take(mut r.open) is .Some(open) {
+                let s = open
+                s.app.take_net(on, read_networks(parts[2], parts[3]))
+                s.scene.invalidate()
+                r.open = .Some(s)
+            }
+        }
+        .Bluetooth => {
+            if parts.len() < 3 { return }
+            let on: Option<bool> = if parts[0].contains("Powered: yes") { .Some(true) } else if parts[0].contains("Powered: no") { .Some(false) } else { .None }
+            if r.busy_with(.Bluetooth) { return }
+            if std.mem.take(mut r.open) is .Some(open) {
+                let s = open
+                s.app.take_bluetooth(on, read_gadgets(parts[1], parts[2]))
+                s.scene.invalidate()
+                r.open = .Some(s)
+            }
+        }
+        .Action => ()
+    }
+}
+
+fn QuickRun.collect_reads(mut r: QuickRun) needs { std.sys.Host, ui.WindowHost } {
+    let now = std.sys.Clock.now()
+    let left: Vec<Read> = Vec.new_linear()
+    let ready: Vec<(Part, str)> = []
+    while !r.reads.is_empty_linear() {
+        let .Ok(job) = try r.reads.pop_linear() else { break }
+        let more = read_now(mut job.child, mut job.got)
+        // a scan for networks may take its time
+        let most: u64 = if job.part == .Net { 15 } else { 5 }
+        if more && now - job.since < most * SECOND_NS { left.push_linear(move job); continue }
+        let Read { part, child, since: _, got } = move job
+        child.abort()
+        if !more { ready.push((part, got.to_str() catch { Malformed { .. } => "" })) }
+    }
+    std.Vec.drain_with(std.mem.replace(mut r.reads, move left)) { move j => let Read { child, .. } = move j; child.abort() }
+    for (part, text) in ready { r.take(part, text) }
+    for p in std.mem.take(mut r.again) { r.read(p) }
+}
+
+/// What a finished change means for the panel and the bar.
+fn QuickRun.after(mut r: QuickRun, change: Change, worked: bool, asked: bool, new_profile: bool) needs { std.sys.Host, ui.WindowHost } {
+    let part = part_of(change)
+    if !r.changed.contains(part) { r.changed.push(part) }
+    // a wrong password leaves a saved network behind that never connects
+    if !worked && new_profile {
+        if change is .JoinNew { name } { enqueue(mut r.queue, Todo { change: .Forget { name: name.clone() }, secret: "", asked: false, new_profile: false }) }
+    }
+    if std.mem.take(mut r.open) is .Some(open) {
+        let s = open
+        s.app.done(change, worked, asked)
+        s.scene.invalidate()
+        r.open = .Some(s)
+        r.read(part)
+    } else if !worked {
+        match change {
+            .Join { name } => tell_user("Could not join $name")
+            .JoinNew { name } => tell_user("Could not join $name")
+            .Connect { .. } => tell_user("Could not connect the Bluetooth device")
+            _ => ()
+        }
+    }
+}
+
+fn QuickRun.run_changes(mut r: QuickRun) needs { std.sys.Host, ui.WindowHost } {
+    let now = std.sys.Clock.now()
+    let left: Vec<Doing> = Vec.new_linear()
+    let ended: Vec<(Change, bool, bool, bool)> = []
+    while !r.doing.is_empty_linear() {
+        let .Ok(job) = try r.doing.pop_linear() else { break }
+        let over = job.child.try_wait() catch { std.sys.IoError { .. } => .None }
+        if over is .None && now - job.since < patience(job.change) { left.push_linear(move job); continue }
+        let Doing { change, asked, new_profile, child, since: _ } = move job
+        child.abort()
+        let worked = if over is .Some(status) { status == (std.sys.Exit.Code { code: 0 }) } else { false }
+        ended.push((change, worked, asked, new_profile))
+    }
+    std.Vec.drain_with(std.mem.replace(mut r.doing, move left)) { move j => let Doing { child, .. } = move j; child.abort() }
+    for (change, worked, asked, new_profile) in ended { r.after(change, worked, asked, new_profile) }
+    // one change of each part at a time, in the order they came
+    let waiting: Vec<Todo> = []
+    for t in std.mem.take(mut r.queue) {
+        let part = part_of(t.change)
+        let busy = for d in r.doing.view_linear() { if part_of(d.change) == part { break true } } else { false }
+        if busy || for w in waiting { if part_of(w.change) == part { break true } } else { false } { waiting.push(t.clone()); continue }
+        match try spawn_change(change_words(t.change), t.secret) {
+            .Ok(child) => r.doing.push_linear(Doing { change: t.change.clone(), asked: t.asked, new_profile: t.new_profile, child: child, since: now })
+            .Err(_) => r.after(t.change, false, t.asked, false)
+        }
+    }
+    r.queue = waiting
+}
+
+/// What the panel wants done.
+fn QuickRun.obey(mut r: QuickRun, mut s: Sheet<Quick, Tap>) needs { std.sys.Host } {
+    for deed in std.mem.take(mut s.app.todo) {
+        match deed {
+            .Change { change } => {
+                let new = if change is .JoinNew { name } { !saved(s.app.networks, name) } else { false }
+                enqueue(mut r.queue, Todo { change: change.clone(), secret: "", asked: false, new_profile: new })
+            }
+            .Password { name, secret } => enqueue(mut r.queue, Todo { change: .JoinNew { name: name.clone() }, secret: secret.clone(), asked: true, new_profile: !saved(s.app.networks, name) })
+            .Night => r.set_night(s.app.night)
+            .Session { what } => launch(leave_words(what))
+            .Pair => launch(pair_words())
+        }
+    }
+}
+
+fn saved(networks: Vec<Network>, name: str) -> bool {
+    for n in networks { if n.name == name { return n.saved } }
+    false
+}
+
+/// One turn of the loop. The parts that are different now, for the bar.
+pub fn QuickRun.round(mut r: QuickRun, look: Look) -> Vec<Part> needs { ui.WindowHost, std.sys.Host } {
+    r.run_night()
+    r.collect_reads()
+    r.run_changes()
+    let .Some(open) = std.mem.take(mut r.open) else { return std.mem.take(mut r.changed) }
+    let s = open
+    let now = std.sys.Clock.now()
+    s.app.now = now
+    if s.app.look != look { s.app.look = look; s.scene.invalidate() }
+    if s.app.set_height(s.scene.vp().h) { s.scene.invalidate() }
+    if s.app.shown == .Wifi && now - r.scanned >= SCAN_EVERY { r.scanned = now; r.read(.Net) }
+    // a password row that has just appeared gets the keys
+    if s.app.asking != r.focused { r.focused = s.app.asking.clone(); s.fresh = true; s.scene.invalidate() }
+    let alive = s.round(10)
+    r.obey(mut s)
+    let closing = !alive || s.app.closing
+    r.open = .Some(s)
+    if closing { r.shut() }
+    std.mem.take(mut r.changed)
+}
+
+pub fn QuickRun.close(move r: QuickRun) needs { ui.WindowHost, std.sys.Process } {
+    r.shut()
+    let QuickRun { reads, doing, night, .. } = move r
+    std.Vec.drain_with(move reads) { move j => let Read { child, .. } = move j; child.abort() }
+    // what was started goes on: joining a network must not stop because the shell restarts
+    std.Vec.drain_with(move doing) { move j => let Doing { child, .. } = move j; child.abort() }
+    stop_night(move night)
+}

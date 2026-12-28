@@ -1,0 +1,417 @@
+/// The quick panel: what it shows and what a key or a click does. No windows and no processes in here.
+namespace bar
+
+/// The lists open in place of the panel, one at a time.
+@derive(Copy, Eq)
+pub enum Shown { Main, Outputs, Wifi, Bluetooth }
+
+@derive(Copy, Eq)
+pub enum Leave { Lock, LogOff, Restart, PowerOff }
+
+/// Something the programs have to do.
+@derive(Eq)
+pub enum Deed {
+    Change { change: Change }
+    Password { name: str, secret: str }
+    Night
+    Session { what: Leave }
+    Pair
+}
+
+/// What can be chosen, with the arrows or the mouse.
+@derive(Copy, Eq)
+pub enum Target {
+    Volume
+    Outputs
+    Wifi
+    WifiList
+    Bluetooth
+    BluetoothList
+    Night
+    Session { what: Leave }
+    Row { at: u64 }
+    Pair
+}
+
+@derive(Eq)
+pub enum Tap {
+    Begin                       // the window is there
+    Up
+    Down
+    Left
+    Right
+    Enter
+    Escape
+    Close                       // a click beside the panel
+    Level { to: f32 }           // the slider, 0 to 1
+    Hit { target: Target }
+    Add { text: str }           // of the password
+    Erase
+    Wheel { by: f32 }
+    Nothing
+}
+
+/// How long "Really restart?" waits for the second press.
+const ARMED: u64 = 4_000_000_000
+const SECRET_MAX: u64 = 128
+const LIST_ROWS: u64 = 8
+
+pub struct Quick {
+    look: Look
+    speakers: Vec<Speaker>
+    networks: Vec<Network>
+    gadgets: Vec<Gadget>
+    wifi_on: Option<bool>       // none without Wi-Fi
+    bluetooth_on: Option<bool>
+    night: bool
+    shown: Shown
+    chosen: u64                 // of `targets`
+    moved: bool                 // chosen by hand
+    top: u64                    // the first row of a list in view
+    height: f32                 // of the screen
+    secret: str
+    asking: Option<str>         // the network whose password is typed
+    busy: Option<str>           // what is being joined or connected
+    error: str
+    armed: Option<Leave>
+    armed_at: u64
+    now: u64
+    rolled: f32
+    todo: Vec<Deed>
+    closing: bool
+}
+
+pub fn Quick.new(look: Look) -> Quick {
+    Quick {
+        look: look, speakers: [], networks: [], gadgets: [], wifi_on: .None, bluetooth_on: .None, night: false
+        shown: .Main, chosen: 0, moved: false, top: 0, height: 1080.0, secret: "", asking: .None, busy: .None, error: "", armed: .None, armed_at: 0, now: 0, rolled: 0.0, todo: [], closing: false
+    }
+}
+
+/// As it opens again: the same devices, nothing typed, nothing chosen.
+pub fn Quick.reopen(mut q: Quick, look: Look) {
+    q.look = look
+    q.shown = .Main
+    q.chosen = 0
+    q.moved = false
+    q.top = 0
+    q.rolled = 0.0
+    q.secret = ""
+    q.asking = .None
+    q.error = ""
+    q.armed = .None
+    q.closing = false
+    q.todo = []
+}
+
+/// The output in use.
+pub fn Quick.speaker(q: Quick) -> Option<Speaker> {
+    for s in q.speakers { if s.chosen { return .Some(s.clone()) } }
+    if q.speakers.is_empty() { .None } else { .Some(q.speakers[0].clone()) }
+}
+
+pub fn Quick.targets(q: Quick) -> Vec<Target> {
+    let out: Vec<Target> = []
+    match q.shown {
+        .Main => {
+            if !q.speakers.is_empty() { out.push(.Volume); out.push(.Outputs) }
+            if q.wifi_on is .Some(_) { out.push(.Wifi); out.push(.WifiList) }
+            if q.bluetooth_on is .Some(_) { out.push(.Bluetooth); out.push(.BluetoothList) }
+            out.push(.Night)
+            for what in [Leave.Lock, Leave.LogOff, Leave.Restart, Leave.PowerOff] { out.push(.Session { what: what }) }
+        }
+        .Outputs => { for i in 0..q.speakers.len() { out.push(.Row { at: i }) } }
+        .Wifi => { for i in 0..q.networks.len() { out.push(.Row { at: i }) } }
+        .Bluetooth => {
+            for i in 0..q.gadgets.len() { out.push(.Row { at: i }) }
+            out.push(.Pair)
+        }
+    }
+    out
+}
+
+/// How many rows of a list are in view.
+pub fn Quick.rows(q: Quick) -> u64 {
+    // the bar, the edges, the heading, the password or what went wrong
+    let room = q.height - 52.0 - 8.0 - 16.0 - 40.0 - 80.0
+    let n: u64 = 1
+    while n < LIST_ROWS && (n + 1).to_f32() * 40.0 <= room { n += 1 }
+    n
+}
+
+fn Quick.row_count(q: Quick) -> u64 {
+    match q.shown {
+        .Main => 0
+        .Outputs => q.speakers.len()
+        .Wifi => q.networks.len()
+        .Bluetooth => q.gadgets.len()
+    }
+}
+
+fn Quick.keep_in_view(mut q: Quick) {
+    let n = q.row_count()
+    let shown = q.rows()
+    if q.chosen < n {
+        if q.chosen < q.top { q.top = q.chosen }
+        if q.chosen >= q.top + shown { q.top = q.chosen + 1 - shown }
+    }
+    if n <= shown { q.top = 0 } else if q.top > n - shown { q.top = n - shown }
+}
+
+/// True if the screen has another height than before.
+pub fn Quick.set_height(mut q: Quick, height: f32) -> bool {
+    if height == q.height || height <= 0.0 { return false }
+    q.height = height
+    q.keep_in_view()
+    true
+}
+
+/// The name of what is on the chosen row, so that it stays chosen when a list is read again.
+fn Quick.chosen_name(q: Quick) -> str {
+    let at = q.chosen
+    match q.shown {
+        .Main => ""
+        .Outputs => if at < q.speakers.len() { q.speakers[at].name.clone() } else { "" }
+        .Wifi => if at < q.networks.len() { q.networks[at].name.clone() } else { "" }
+        .Bluetooth => if at < q.gadgets.len() { q.gadgets[at].address.clone() } else { "" }
+    }
+}
+
+fn Quick.find_row(mut q: Quick, name: str) {
+    if !name.is_empty() {
+        let n = q.row_count()
+        for i in 0..n {
+            let was = q.chosen
+            q.chosen = i
+            if q.chosen_name() == name { break }
+            q.chosen = was
+        }
+    }
+    let n = q.targets().len()
+    if q.chosen >= n { q.chosen = if n == 0 { 0 } else { n - 1 } }
+    q.keep_in_view()
+}
+
+pub fn Quick.take_speakers(mut q: Quick, speakers: Vec<Speaker>) {
+    let name = q.chosen_name()
+    let was = q.target()
+    q.speakers = speakers.clone()
+    q.settle(name, was)
+}
+
+pub fn Quick.take_net(mut q: Quick, on: Option<bool>, networks: Vec<Network>) {
+    let name = q.chosen_name()
+    let was = q.target()
+    q.wifi_on = on
+    q.networks = networks.clone()
+    q.settle(name, was)
+}
+
+pub fn Quick.take_bluetooth(mut q: Quick, on: Option<bool>, gadgets: Vec<Gadget>) {
+    let name = q.chosen_name()
+    let was = q.target()
+    q.bluetooth_on = on
+    q.gadgets = gadgets.clone()
+    q.settle(name, was)
+}
+
+fn Quick.target(q: Quick) -> Option<Target> {
+    let t = q.targets()
+    if q.chosen < t.len() { .Some(t[q.chosen]) } else { .None }
+}
+
+/// After new devices: the same thing stays chosen, if it is still there.
+fn Quick.settle(mut q: Quick, name: str, was: Option<Target>) {
+    // nobody has chosen anything yet: it stays at the top
+    if !q.moved { q.find_row(""); return }
+    if q.shown == .Main {
+        if was is .Some(w) {
+            let t = q.targets()
+            for i in 0..t.len() { if t[i] == w { q.chosen = i } }
+        }
+    }
+    q.find_row(name)
+}
+
+fn Quick.open_list(mut q: Quick, list: Shown) {
+    let from = q.shown
+    q.shown = list
+    q.moved = false
+    q.chosen = 0
+    q.top = 0
+    q.rolled = 0.0
+    q.error = ""
+    q.forget_secret()
+    if list == .Outputs {
+        for i in 0..q.speakers.len() { if q.speakers[i].chosen { q.chosen = i } }
+    }
+    // back to where the list was opened
+    if list == .Main {
+        let back: Target = match from { .Outputs => .Outputs, .Wifi => .WifiList, _ => .BluetoothList }
+        let t = q.targets()
+        for i in 0..t.len() { if t[i] == back { q.chosen = i } }
+    }
+    q.keep_in_view()
+}
+
+fn Quick.forget_secret(mut q: Quick) {
+    q.secret = ""
+    q.asking = .None
+}
+
+fn Quick.say(mut q: Quick, move change: Change) { q.todo.push(.Change { change: change }) }
+
+fn Quick.level(mut q: Quick, percent: u64) {
+    let found = false
+    for s in mut q.speakers {
+        if s.chosen && s.percent != percent { s.percent = percent; found = true }
+    }
+    if found { q.say(.Volume { percent: percent }) }
+}
+
+fn Quick.step(mut q: Quick, up: bool) {
+    let .Some(s) = q.speaker() else { return }
+    q.level(if up { std.num.min(s.percent + 5, 100) } else if s.percent < 5 { 0 } else { s.percent - 5 })
+}
+
+/// A network was chosen: join it, or ask for its password first.
+fn Quick.join(mut q: Quick, n: Network) {
+    if n.active { return }
+    if n.saved { q.busy = .Some(n.name.clone()); q.say(.Join { name: n.name.clone() }); return }
+    match n.lock {
+        .Open => { q.busy = .Some(n.name.clone()); q.say(.JoinNew { name: n.name.clone() }) }
+        .Password => { q.asking = .Some(n.name.clone()); q.secret = "" }
+        .Login => q.error = "Set this one up with nmtui."
+    }
+}
+
+fn Quick.send(mut q: Quick) {
+    let .Some(name) = q.asking.clone() else { return }
+    if q.secret.is_empty() { return }
+    q.todo.push(.Password { name: name.clone(), secret: q.secret.clone() })
+    q.busy = .Some(name)
+    q.forget_secret()
+}
+
+fn Quick.leave(mut q: Quick, what: Leave) {
+    if what != .Lock {
+        let again = if q.armed is .Some(a) { a == what && q.now - q.armed_at <= ARMED } else { false }
+        if !again { q.armed = .Some(what); q.armed_at = q.now; return }
+    }
+    q.todo.push(.Session { what: what })
+    q.closing = true
+}
+
+fn Quick.hit(mut q: Quick, target: Target) {
+    q.moved = true
+    let t = q.targets()
+    for i in 0..t.len() { if t[i] == target { q.chosen = i } }
+    q.error = ""
+    if !(target is .Session { .. }) { q.armed = .None }
+    q.forget_secret()
+    match target {
+        .Volume => {
+            for s in mut q.speakers { if s.chosen { s.muted = !s.muted } }
+            q.say(.Mute)
+        }
+        .Outputs => q.open_list(.Outputs)
+        .WifiList => q.open_list(.Wifi)
+        .BluetoothList => q.open_list(.Bluetooth)
+        .Wifi => { if q.wifi_on is .Some(on) { q.wifi_on = .Some(!on); q.say(.WifiPower { on: !on }) } }
+        .Bluetooth => { if q.bluetooth_on is .Some(on) { q.bluetooth_on = .Some(!on); q.say(.BluetoothPower { on: !on }) } }
+        .Night => { q.night = !q.night; q.todo.push(.Night) }
+        .Session { what } => q.leave(what)
+        .Pair => { q.todo.push(.Pair); q.closing = true }
+        .Row { at } => match q.shown {
+            .Outputs => {
+                if at < q.speakers.len() {
+                    let name = q.speakers[at].name.clone()
+                    for s in mut q.speakers { s.chosen = s.name == name }
+                    q.say(.Speaker { name: name })
+                    q.open_list(.Main)
+                }
+            }
+            .Wifi => { if at < q.networks.len() { let n = q.networks[at].clone(); q.join(n) } }
+            .Bluetooth => {
+                if at < q.gadgets.len() {
+                    let g = q.gadgets[at].clone()
+                    q.busy = .Some(g.name.clone())
+                    q.say(if g.connected { .Disconnect { address: g.address.clone() } } else { .Connect { address: g.address.clone() } })
+                }
+            }
+            .Main => ()
+        }
+    }
+}
+
+/// A change has ended. `asked` is true for a network that wanted a password.
+pub fn Quick.done(mut q: Quick, change: Change, worked: bool, asked: bool) {
+    let name = match change {
+        .Join { name } => name.clone()
+        .JoinNew { name } => name.clone()
+        .Connect { address } => q.gadget_name(address)
+        .Disconnect { address } => q.gadget_name(address)
+        _ => return
+    }
+    q.busy = .None
+    if worked { return }
+    match change {
+        .JoinNew { .. } => {
+            q.error = if asked { "Could not join $name. Check the password." } else { "Could not join $name." }
+            if asked && q.shown == .Wifi { q.asking = .Some(name); q.secret = "" }
+        }
+        .Join { .. } => q.error = "Could not join $name."
+        .Connect { .. } => q.error = "Could not connect $name."
+        _ => q.error = "Could not disconnect $name."
+    }
+}
+
+fn Quick.gadget_name(q: Quick, address: str) -> str {
+    for g in q.gadgets { if g.address == address { return g.name.clone() } }
+    address.clone()
+}
+
+fn without_last(s: str) -> str {
+    let out = ""
+    let held: Option<std.text.Char> = .None
+    for c in s.chars() {
+        if held is .Some(h) { std.text.push_char(mut out, h) }
+        held = .Some(c)
+    }
+    out
+}
+
+const WHEEL_STEP: f32 = 40.0
+
+pub fn Quick.press(mut q: Quick, tap: Tap) {
+    let n = q.targets().len()
+    match tap {
+        .Up => { if n > 0 && q.asking is .None { q.moved = true; q.chosen = if q.chosen == 0 { n - 1 } else { q.chosen - 1 }; q.armed = .None; q.keep_in_view() } }
+        .Down => { if n > 0 && q.asking is .None { q.moved = true; q.chosen = if q.chosen + 1 >= n { 0 } else { q.chosen + 1 }; q.armed = .None; q.keep_in_view() } }
+        .Left => { if q.asking is .None { q.step(false) } }
+        .Right => { if q.asking is .None { q.step(true) } }
+        .Enter => { if q.asking is .Some(_) { q.send() } else if q.target() is .Some(t) { q.hit(t) } }
+        .Escape => {
+            if q.asking is .Some(_) { q.forget_secret() } else if q.shown != .Main { q.open_list(.Main) } else { q.forget_secret(); q.closing = true }
+        }
+        .Close => { q.forget_secret(); q.closing = true }
+        .Level { to } => q.level((std.num.clamp(to, 0.0, 1.0) * 100.0 + 0.5).to_u64())
+        .Hit { target } => q.hit(target)
+        .Add { text } => {
+            if q.asking is .Some(_) && q.secret.len() + text.len() <= SECRET_MAX {
+                for c in text.chars() { if c >= ' ' && c != 127 { std.text.push_char(mut q.secret, c) } }
+            }
+        }
+        .Erase => { if q.asking is .Some(_) { q.secret = without_last(q.secret) } }
+        .Wheel { by } => {
+            if q.shown == .Main { q.step(by < 0.0); return }
+            q.rolled += by
+            let count = q.row_count()
+            let shown = q.rows()
+            while q.rolled >= WHEEL_STEP { q.rolled -= WHEEL_STEP; if q.top + shown < count { q.top += 1 } }
+            while q.rolled <= -WHEEL_STEP { q.rolled += WHEEL_STEP; if q.top > 0 { q.top -= 1 } }
+        }
+        .Begin => ()
+        .Nothing => ()
+    }
+}

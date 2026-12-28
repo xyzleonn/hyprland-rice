@@ -18,6 +18,8 @@ pub struct Model { monitor: Monitor, look: Look, status: Status, clock: str }
 pub enum Msg {
     Go { id: i64 }
     Mute
+    Network       // the Wi-Fi list
+    Devices       // the Bluetooth list
     VolumeStep { up: bool, fine: bool }
 }
 
@@ -107,8 +109,12 @@ fn item_view(i: Item, mut v: ui.View<Msg>) {
     let icon = v.style(ui.Style { color: .Some(i.color), font: icon_font() })
     let words = v.style(ui.Style { color: .Some(i.color), font: text_font() })
     let sound = i.key == "sound"
+    let net = i.key == "net"
+    let devices = i.key == "bluetooth"
     v.row(i.key, ui.Box { w: .Hug, h: .Fixed(SPACE_W), gap: INNER, align: .Center }) { mut v =>
         if sound { v.on_click(.Mute) }
+        if net { v.on_click(.Network) }
+        if devices { v.on_click(.Devices) }
         if !i.icon.is_empty() { v.text("icon", i.icon, icon) }
         if !i.text.is_empty() { v.text("text", i.text, words) }
     }

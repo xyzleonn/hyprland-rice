@@ -209,11 +209,11 @@ fn run(move first: std.os.Fd, mut control: Control) -> u8 needs { ui.WindowHost,
         for order in control.take() {
             control.answer(order.who, panel.order(order.ask, w.look))
         }
-        panel.round(w.look)
+        for part in panel.round(w.look) { tools.ask(part) }
 
         // the system
-        if sound.changed() { tools.ask(.Sound) }
-        if net.changed() { tools.ask(.Net) }
+        if sound.changed() { tools.ask(.Sound); panel.heard(.Sound) }
+        if net.changed() { tools.ask(.Net); panel.heard(.Net) }
         let _ = tools.collect(mut w.status)
         let now = std.sys.Clock.now()
         if now - second >= SECOND {
@@ -256,6 +256,8 @@ fn run(move first: std.os.Fd, mut control: Control) -> u8 needs { ui.WindowHost,
             for msg in std.mem.take(mut b.face.got) {
                 match msg {
                     .Go { id } => { for c in focus_commands(b.monitor, id) { let _ = ask(c) } }
+                    .Network => panel.show(.Wifi, w.look)
+                    .Devices => panel.show(.Bluetooth, w.look)
                     .Mute => { let _ = tools.act(["wpctl", "set-mute", "@DEFAULT_AUDIO_SINK@", "toggle"]) }
                     .VolumeStep { up, fine } => {
                         let by: i64 = if fine { 1 } else { 5 }

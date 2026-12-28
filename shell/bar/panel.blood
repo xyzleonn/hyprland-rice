@@ -1,35 +1,44 @@
 /// The panels. One at a time is open; each is one more window in the loop of main.blood.
 namespace bar
 
-pub linear struct Panel { launcher: LauncherRun }
+pub linear struct Panel { launcher: LauncherRun, quick: QuickRun }
 
 /// `icon` and `calculator` are this program's own commands.
-pub fn Panel.new(move icon: Vec<str>, move calculator: Vec<str>) -> Panel needs { std.sys.Env } {
-    Panel { launcher: LauncherRun.new(icon, calculator) }
+pub fn Panel.new(move icon: Vec<str>, move calculator: Vec<str>) -> Panel needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
+    Panel { launcher: LauncherRun.new(icon, calculator), quick: QuickRun.new() }
 }
 
-pub fn Panel.is_open(p: Panel) -> bool { p.launcher.is_open() }
-
-/// Closes all panels but the one the order is about.
-fn Panel.make_room(mut p: Panel, ask: Ask) needs { ui.WindowHost, std.sys.Process } {
-    if !(ask is .Launcher { .. }) { p.launcher.shut() }
-}
+pub fn Panel.is_open(p: Panel) -> bool { p.launcher.is_open() || p.quick.is_open() }
 
 /// Carries out an order. False if that was not possible.
 pub fn Panel.order(mut p: Panel, ask: Ask, look: Look) -> bool needs { ui.WindowHost, ui.WaylandHost, std.sys.Host } {
-    p.make_room(ask)
     match ask {
-        .Launcher { files } => p.launcher.toggle(files, look)
-        _ => false
+        .Launcher { files } => { p.quick.shut(); p.launcher.toggle(files, look) }
+        .Quick => { p.launcher.shut(); p.quick.toggle(look) }
+        .Night => { p.quick.switch_night(); true }
+        .Output => { p.quick.cycle_output(); true }
+        .Clipboard => { p.launcher.shut(); p.quick.shut(); false }
+        .Shots => { p.launcher.shut(); p.quick.shut(); false }
     }
 }
 
-/// One turn of the loop. Waits a little for keys if a panel is open.
-pub fn Panel.round(mut p: Panel, look: Look) needs { ui.WindowHost, std.sys.Host } {
+/// The quick panel with a list open, as a click in the bar asks for it.
+pub fn Panel.show(mut p: Panel, shown: Shown, look: Look) needs { ui.WindowHost, ui.WaylandHost, std.sys.Host } {
+    p.launcher.shut()
+    let _ = p.quick.show(look, shown)
+}
+
+/// Something in the system is different.
+pub fn Panel.heard(mut p: Panel, part: Part) needs { std.sys.Process, std.sys.Clock } { p.quick.heard(part) }
+
+/// One turn of the loop. Waits a little for keys if a panel is open. The parts that a panel has changed.
+pub fn Panel.round(mut p: Panel, look: Look) -> Vec<Part> needs { ui.WindowHost, std.sys.Host } {
     p.launcher.round(look)
+    p.quick.round(look)
 }
 
 pub fn Panel.close(move p: Panel) needs { ui.WindowHost, std.sys.Process } {
-    let Panel { launcher } = move p
+    let Panel { launcher, quick } = move p
     launcher.close()
+    quick.close()
 }

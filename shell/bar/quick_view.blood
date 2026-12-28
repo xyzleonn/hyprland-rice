@@ -1,0 +1,274 @@
+/// What the quick panel looks like: top right under the bar, the rest of the screen is clear.
+namespace bar
+
+const QUICK_W: f32 = 380.0
+const QUICK_PAD: f32 = 12.0
+const SLIDER_W: f32 = 252.0
+
+/// The place where the password goes.
+pub fn password_id() -> ui.Id { ui.key("all").child("place").child("panel").child("password") }
+
+fn sign_style(mut v: ui.View<Tap>, color: ui.Color) -> ui.StyleId { v.style(ui.Style { color: .Some(color), font: big_icon_font() }) }
+fn words_style(mut v: ui.View<Tap>, color: ui.Color) -> ui.StyleId { v.style(ui.Style { color: .Some(color), font: text_font(), text_align: .Some(.Left) }) }
+fn small_style(mut v: ui.View<Tap>, color: ui.Color, right: bool) -> ui.StyleId { v.style(ui.Style { color: .Some(color), font: small_font(), text_align: .Some(if right { .Right } else { .Left }) }) }
+
+/// A plate that can be chosen: filled if it is.
+fn plate(q: Quick, t: Target, mut v: ui.View<Tap>, resting: bool) -> ui.StyleId {
+    let here = if q.target() is .Some(c) { c == t } else { false }
+    let l = q.look
+    v.style(ui.Style {
+        radius: 10.0
+        bg: if here { .Some(l.primary) } else if resting { .Some(l.raised) } else { .None }
+        hover_bg: if here { .Some(l.primary) } else { .Some(l.raised) }
+    })
+}
+
+fn ink(q: Quick, t: Target) -> ui.Color {
+    if q.target() is .Some(c) && c == t { q.look.ink } else { q.look.text }
+}
+
+fn volume_view(q: Quick, mut v: ui.View<Tap>) {
+    let .Some(s) = q.speaker() else { return }
+    let l = q.look
+    let color = ink(q, .Volume)
+    let filled = SLIDER_W * s.percent.to_f32() / 100.0
+    let fill = v.style(ui.Style { bg: .Some(if s.muted { l.muted } else { l.primary }), radius: 3.0 })
+    let rest = v.style(ui.Style { bg: .Some(l.raised), radius: 3.0 })
+    let button = plate(q, .Volume, mut v, false)
+    let sign = sign_style(mut v, color)
+    let number = small_style(mut v, l.text, true)
+    v.row("volume", ui.Box { h: .Fixed(40.0), align: .Center, gap: 10.0 }) { mut v =>
+        v.row("mute", ui.Box { w: .Fixed(36.0), h: .Fixed(36.0), align: .Center, justify: .Center, style: button }) { mut v =>
+            v.on_click(.Hit { target: .Volume })
+            v.text("sign", sound_icon(Sound { percent: s.percent, muted: s.muted }), sign)
+        }
+        v.row("slider", ui.Box { w: .Fixed(SLIDER_W), h: .Fixed(28.0), align: .Center }) { mut v =>
+            v.on_drag() { d => .Some(Tap.Level { to: (d.x - d.rect.x) / d.rect.w }) }
+            if filled > 0.0 { v.row("fill", ui.Box { w: .Fixed(filled), h: .Fixed(6.0), style: fill }) { mut v => } }
+            if filled < SLIDER_W { v.row("rest", ui.Box { w: .Fixed(SLIDER_W - filled), h: .Fixed(6.0), style: rest }) { mut v => } }
+        }
+        v.text_box("percent", "${s.percent} %", .Fixed(42.0), .Fixed(18.0), number)
+    }
+    v.on_input() { move e =>
+        match e.kind {
+            .Wheel { dy, .. } => if dy == 0.0 { ui.Reply.Take } else { ui.Reply.Send(if dy < 0.0 { Tap.Right } else { Tap.Left }) }
+            _ => .Pass
+        }
+    }
+    let frame = plate(q, .Outputs, mut v, false)
+    let name = words_style(mut v, ink(q, .Outputs))
+    let arrow = sign_style(mut v, ink(q, .Outputs))
+    v.row("output", ui.Box { h: .Fixed(32.0), align: .Center, gap: 8.0, pad: ui.Insets.xy(10.0, 0.0), style: frame }) { mut v =>
+        v.on_click(.Hit { target: .Outputs })
+        v.text_box("name", short(s.title, 80), .Fill, .Fixed(20.0), name)
+        v.text("arrow", "󰅂", arrow)
+    }
+}
+
+/// A switch with a list behind it: the name switches, the arrow opens.
+fn tile(q: Quick, key: str, on: bool, title: str, state: str, switch: Target, list: Target, mut v: ui.View<Tap>) {
+    let l = q.look
+    let main = plate(q, switch, mut v, true)
+    let more = plate(q, list, mut v, true)
+    let strong = words_style(mut v, ink(q, switch))
+    let quiet = small_style(mut v, if on { ink(q, switch) } else { l.muted }, false)
+    let arrow = sign_style(mut v, ink(q, list))
+    v.row(key, ui.Box { w: .Fill, h: .Fixed(54.0), gap: 2.0 }) { mut v =>
+        v.col("switch", ui.Box { w: .Fill, h: .Fixed(54.0), justify: .Center, pad: ui.Insets.xy(10.0, 0.0), style: main }) { mut v =>
+            v.on_click(.Hit { target: switch })
+            v.text_box("title", title, .Fill, .Fixed(20.0), strong)
+            v.text_box("state", state, .Fill, .Fixed(16.0), quiet)
+        }
+        v.row("list", ui.Box { w: .Fixed(32.0), h: .Fixed(54.0), align: .Center, justify: .Center, style: more }) { mut v =>
+            v.on_click(.Hit { target: list })
+            v.text("arrow", "󰅂", arrow)
+        }
+    }
+}
+
+fn wifi_state(q: Quick, on: bool) -> str {
+    if !on { return "Off" }
+    for n in q.networks { if n.active { return short(n.name, 18) } }
+    "On"
+}
+
+fn bluetooth_state(q: Quick, on: bool) -> str {
+    if !on { return "Off" }
+    let n: u64 = 0
+    for g in q.gadgets { if g.connected { n += 1 } }
+    if n == 0 { "On" } else if n == 1 { "1 device" } else { "$n devices" }
+}
+
+fn leave_text(q: Quick, what: Leave) -> str {
+    let armed = if q.armed is .Some(a) { a == what && q.now - q.armed_at <= 4_000_000_000 } else { false }
+    if armed { return "Sure?" }
+    match what {
+        .Lock => "Lock"
+        .LogOff => "Log off"
+        .Restart => "Restart"
+        .PowerOff => "Power off"
+    }
+}
+
+fn main_view(q: Quick, mut v: ui.View<Tap>) {
+    volume_view(q, mut v)
+    if q.wifi_on is .Some(_) || q.bluetooth_on is .Some(_) {
+        v.row("tiles", ui.Box { h: .Fixed(54.0), gap: 8.0 }) { mut v =>
+            if q.wifi_on is .Some(on) { tile(q, "wifi", on, "Wi-Fi", wifi_state(q, on), .Wifi, .WifiList, mut v) }
+            if q.bluetooth_on is .Some(on) { tile(q, "bluetooth", on, "Bluetooth", bluetooth_state(q, on), .Bluetooth, .BluetoothList, mut v) }
+        }
+    }
+    let night = plate(q, .Night, mut v, true)
+    let strong = words_style(mut v, ink(q, .Night))
+    let quiet = small_style(mut v, if q.night { ink(q, .Night) } else { q.look.muted }, true)
+    v.row("night", ui.Box { h: .Fixed(40.0), align: .Center, gap: 8.0, pad: ui.Insets.xy(10.0, 0.0), style: night }) { mut v =>
+        v.on_click(.Hit { target: .Night })
+        v.text_box("title", "Night light", .Fill, .Fixed(20.0), strong)
+        v.text_box("state", if q.night { "On" } else { "Off" }, .Fixed(40.0), .Fixed(16.0), quiet)
+    }
+    v.row("session", ui.Box { h: .Fixed(34.0), gap: 6.0 }) { mut v =>
+        for what in [Leave.Lock, Leave.LogOff, Leave.Restart, Leave.PowerOff] {
+            let t: Target = .Session { what: what }
+            let frame = plate(q, t, mut v, false)
+            let words = v.style(ui.Style { color: .Some(ink(q, t)), font: small_font() })
+            let label = leave_text(q, what)
+            v.row(label, ui.Box { w: .Fill, h: .Fixed(34.0), align: .Center, justify: .Center, style: frame }) { mut v =>
+                v.on_click(.Hit { target: t })
+                v.text("text", label, words)
+            }
+        }
+    }
+}
+
+struct Line { title: str, hint: str, glyph: str, on: bool }
+
+fn strength_glyph(n: Network) -> str {
+    let locked = n.lock != .Open
+    if n.strength >= 67 { if locked { "󰤪" } else { "󰤨" } } else if n.strength >= 34 { if locked { "󰤤" } else { "󰤢" } } else if locked { "󰤡" } else { "󰤟" }
+}
+
+fn line_of(q: Quick, at: u64) -> Line {
+    match q.shown {
+        .Outputs => { let s = q.speakers[at].clone(); Line { title: s.title.clone(), hint: "", glyph: "󰓃", on: s.chosen } }
+        .Wifi => {
+            let n = q.networks[at].clone()
+            let working = if q.busy is .Some(b) { b == n.name } else { false }
+            let hint = if working { "Joining…" } else if n.active { "Connected" } else if n.saved { "Saved" } else { "" }
+            Line { title: n.name.clone(), hint: hint, glyph: strength_glyph(n), on: n.active }
+        }
+        _ => {
+            let g = q.gadgets[at].clone()
+            let working = if q.busy is .Some(b) { b == g.name } else { false }
+            Line { title: g.name.clone(), hint: if working { "Working…" } else if g.connected { "Connected" } else { "" }, glyph: if g.connected { "󰂱" } else { "󰂯" }, on: g.connected }
+        }
+    }
+}
+
+fn row_line(q: Quick, key: str, line: Line, t: Target, mut v: ui.View<Tap>) {
+    let l = q.look
+    let here = if q.target() is .Some(c) { c == t } else { false }
+    let frame = plate(q, t, mut v, false)
+    let sign = sign_style(mut v, if here { l.ink } else if line.on { l.primary } else { l.muted })
+    let words = words_style(mut v, ink(q, t))
+    let less = small_style(mut v, if here { l.ink } else { l.muted }, true)
+    v.row(key, ui.Box { h: .Fixed(40.0), align: .Center, gap: 10.0, pad: ui.Insets.xy(10.0, 0.0), style: frame }) { mut v =>
+        v.on_click(.Hit { target: t })
+        v.row("sign", ui.Box { w: .Fixed(24.0), h: .Fixed(24.0), align: .Center, justify: .Center }) { mut v => v.text("glyph", line.glyph, sign) }
+        v.text_box("title", short(line.title, 80), .Fill, .Fixed(20.0), words)
+        if !line.hint.is_empty() { v.text_box("hint", line.hint, .Fixed(80.0), .Fixed(16.0), less) }
+    }
+}
+
+fn dots(secret: str) -> str {
+    let out = ""
+    let n: u64 = 0
+    for _ in secret.chars() { if n < 32 { out.push("●"); n += 1 } }
+    out
+}
+
+fn list_view(q: Quick, mut v: ui.View<Tap>) {
+    let l = q.look
+    let title = match q.shown { .Outputs => "Sound output", .Wifi => "Wi-Fi", _ => "Bluetooth" }
+    let head = words_style(mut v, l.text)
+    let back = sign_style(mut v, l.text)
+    let back_plate = v.style(ui.Style { radius: 10.0, hover_bg: .Some(l.raised) })
+    v.row("heading", ui.Box { h: .Fixed(36.0), align: .Center, gap: 8.0 }) { mut v =>
+        v.row("back", ui.Box { w: .Fixed(32.0), h: .Fixed(32.0), align: .Center, justify: .Center, style: back_plate }) { mut v =>
+            v.on_click(.Escape)
+            v.text("arrow", "󰅁", back)
+        }
+        v.text_box("title", title, .Fill, .Fixed(20.0), head)
+    }
+    let quiet = small_style(mut v, l.muted, false)
+    let count = q.row_count()
+    if count == 0 {
+        let text = match q.shown { .Outputs => "No outputs.", .Wifi => "Looking for networks…", _ => "No paired devices." }
+        v.row("none", ui.Box { h: .Fixed(40.0), align: .Center, pad: ui.Insets.xy(10.0, 0.0) }) { mut v => v.text("text", text, quiet) }
+    }
+    for at in q.top..std.num.min(q.top + q.rows(), count) { row_line(q, "row$at", line_of(q, at), .Row { at: at }, mut v) }
+    if q.shown == .Bluetooth { row_line(q, "pair", Line { title: "Pair a new device", hint: "", glyph: "󰐕", on: false }, .Pair, mut v) }
+}
+
+pub fn draw_quick(q: Quick, mut v: ui.View<Tap>) {
+    let no = ui.Mods {}
+    v.key(ui.KeyIn.F { n: 24 }, no, .Begin)
+    v.key(.Up, no, .Up)
+    v.key(.Down, no, .Down)
+    v.key(.Tab, no, .Down)
+    v.key(.Tab, ui.Mods { shift: true }, .Up)
+    v.key(.Enter, no, .Enter)
+    v.key(.Escape, no, .Escape)
+    if q.asking is .None {
+        v.key(.Left, no, .Left)
+        v.key(.Right, no, .Right)
+    } else {
+        v.key(.Backspace, no, .Erase)
+        v.key(.Space, no, .Add { text: " " }) // the library keeps it from the text otherwise
+    }
+
+    let l = q.look
+    let panel = v.style(ui.Style { bg: .Some(l.surface.with_alpha(0.92)), radius: 18.0, border: .Some(l.raised), border_w: 1.0 })
+    v.stack("all", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        v.col("ground", ui.Box { w: .Fill, h: .Fill }) { mut v => v.on_click(.Close) }
+        v.col("place", ui.Box { w: .Fill, h: .Hug, align: .End, pad: ui.Insets { left: 0.0, top: 52.0, right: 8.0, bottom: 0.0, specified: true } }) { mut v =>
+            v.on_click(.Close)
+            v.col("panel", ui.Box { w: .Fixed(QUICK_W), h: .Hug, gap: 8.0, pad: ui.Insets.xy(QUICK_PAD, QUICK_PAD), style: panel }) { mut v =>
+                v.on_click(.Nothing)
+                if q.shown == .Main { main_view(q, mut v) } else { list_view(q, mut v) }
+                if q.asking is .Some(name) {
+                    let ask = small_style(mut v, l.muted, false)
+                    let typed = words_style(mut v, l.text)
+                    let box = v.style(ui.Style { bg: .Some(l.raised), radius: 10.0, border: .Some(l.primary), border_w: 1.0 })
+                    v.text_box("ask", "Password for ${short(name, 30)}, then Enter", .Fill, .Fixed(16.0), ask)
+                    v.row("password", ui.Box { h: .Fixed(36.0), align: .Center, pad: ui.Insets.xy(10.0, 0.0), style: box }) { mut v =>
+                        v.text("dots", dots(q.secret), typed)
+                    }
+                    v.on_input() { move e =>
+                        match e.kind {
+                            .Text { text } => ui.Reply.Send(Tap.Add { text: text.clone() })
+                            _ => .Pass
+                        }
+                    }
+                }
+                if !q.error.is_empty() {
+                    let wrong = small_style(mut v, l.error, false)
+                    v.text_box("error", q.error, .Fill, .Fixed(18.0), wrong)
+                }
+            }
+            v.on_input() { move e =>
+                match e.kind {
+                    .Wheel { dy, precise, .. } => ui.Reply.Send(Tap.Wheel { by: if precise { dy } else if dy > 0.0 { 40.0 } else if dy < 0.0 { -40.0 } else { 0.0 } })
+                    _ => .Pass
+                }
+            }
+        }
+    }
+}
+
+impl ui.App<Tap> for Quick {
+    fn draw(s: Quick, mut v: ui.View<Tap>) { draw_quick(s, mut v) }
+    fn on(mut s: Quick, msg: Tap, mut cmds: ui.Cmds<Tap>) {
+        s.press(msg)
+        if s.asking is .Some(_) { cmds.focus(password_id()) } // also after a click: typing goes there
+    }
+}
