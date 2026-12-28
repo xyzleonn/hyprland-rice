@@ -1,0 +1,257 @@
+/// Sound, network, Bluetooth and battery, read from the system's own tools.
+namespace bar
+
+@derive(Copy, Eq)
+pub struct Sound { percent: u64, muted: bool }
+
+@derive(Eq)
+pub enum Net {
+    Off
+    Wired
+    Wifi { name: str }
+}
+
+@derive(Copy, Eq)
+pub struct Bluetooth { on: bool, devices: u64 }
+
+@derive(Copy, Eq)
+pub struct Battery { percent: u64, charging: bool }
+
+/// What is known. A part that is missing on this computer is `.None` and not shown.
+@derive(Eq)
+pub struct Status {
+    sound: Option<Sound> = Option.None
+    net: Option<Net> = Option.None
+    bluetooth: Option<Bluetooth> = Option.None
+    battery: Option<Battery> = Option.None
+}
+
+/// The parts a program has to be asked for.
+@derive(Copy, Eq)
+pub enum Part {
+    Sound
+    Net
+    Bluetooth
+}
+
+/// `Volume: 0.45 [MUTED]`
+pub fn parse_sound(text: str) -> Option<Sound> {
+    for line in text.lines() {
+        if !line.starts_with("Volume: ") { continue }
+        let words = line.split(" ")
+        if words.len() < 2 { return .None }
+        let n = std.num.parse_f64(words[1]) catch { Malformed { .. } => return .None }
+        if !(n >= 0.0 && n < 100.0) { return .None }
+        return .Some(Sound { percent: (n * 100.0 + 0.5).to_u64(), muted: line.contains("[MUTED]") })
+    }
+    .None
+}
+
+/// The fields of a line of `nmcli -t`: divided by colons, a colon in a name is `\:`.
+fn fields(line: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let now = ""
+    let escaped = false
+    for c in line.chars() {
+        if !escaped && c == 92 { escaped = true; continue }
+        if !escaped && c == 58 { out.push(now.clone()); now = ""; continue }
+        std.text.push_char(mut now, c)
+        escaped = false
+    }
+    out.push(now)
+    out
+}
+
+/// `nmcli -t -f TYPE,STATE,CONNECTION device`. A cable counts more than Wi-Fi.
+pub fn parse_net(text: str) -> Option<Net> {
+    let best: Option<Net> = .None
+    for line in text.lines() {
+        let f = fields(line)
+        if f.len() < 3 { continue }
+        if best is .None { best = .Some(Net.Off) }
+        if !(f[1] == "connected" || f[1].starts_with("connected ")) { continue }
+        if f[0] == "ethernet" { return .Some(Net.Wired) }
+        if f[0] == "wifi" { best = .Some(Net.Wifi { name: f[2].clone() }) }
+    }
+    best
+}
+
+/// `bluetoothctl show`, then `bluetoothctl devices Connected`
+pub fn parse_bluetooth(text: str) -> Option<Bluetooth> {
+    let found = false
+    let on = false
+    let devices: u64 = 0
+    for line in text.lines() {
+        let l = line.trim()
+        if l.starts_with("Powered: ") { found = true; on = l == "Powered: yes" }
+        if l.starts_with("Device ") { devices += 1 }
+    }
+    if found { .Some(Bluetooth { on: on, devices: devices }) } else { .None }
+}
+
+fn small(path: str) -> str needs { std.sys.Fs } {
+    let text = std.sys.Fs.read_text(path) catch {
+        std.sys.IoError { .. } => return ""
+        Malformed { .. } => return ""
+    }
+    text.trim().clone()
+}
+
+/// The computer's own battery, not that of a mouse. `root` is /sys/class/power_supply.
+pub fn read_battery(root: str) -> Option<Battery> needs { std.sys.Fs } {
+    let all = std.sys.Fs.list(root) catch { std.sys.IoError { .. } => return .None }
+    for e in all {
+        let dir = "$root/${e.name}"
+        if small("$dir/type") != "Battery" || small("$dir/scope") == "Device" { continue }
+        let n = std.num.parse_u64(small("$dir/capacity")) catch {
+            Malformed { .. } => continue
+            std.Overflow { .. } => continue
+        }
+        return .Some(Battery { percent: std.num.min(n, 100), charging: small("$dir/status") == "Charging" })
+    }
+    .None
+}
+
+/// The program for each part, with its arguments.
+pub struct Commands { sound: Vec<str>, net: Vec<str>, bluetooth: Vec<str> }
+
+pub fn Commands.system() -> Commands {
+    Commands {
+        sound: ["env", "LC_ALL=C", "wpctl", "get-volume", "@DEFAULT_AUDIO_SINK@"]
+        net: ["env", "LC_ALL=C", "nmcli", "-t", "-f", "TYPE,STATE,CONNECTION", "device"]
+        bluetooth: ["sh", "-c", "bluetoothctl show && bluetoothctl devices Connected"]
+    }
+}
+
+/// A program that takes longer is ended.
+const PATIENCE: u64 = 3_000_000_000
+
+fn start(words: Vec<str>) -> std.sys.IoChild needs { std.sys.Process } fails { std.sys.IoError } {
+    let cmd = std.sys.command(words[0])
+    for i in 1..words.len() { cmd.args.push(words[i].clone()) }
+    std.sys.spawn_io(cmd, std.sys.SpawnOptions { stdin: .Null, stdout: .Capture, stderr: .Null, own_group: true, reset_sigpipe: true })?
+}
+
+/// Reads what is there. False once nothing more can come.
+fn read_now(mut c: std.sys.IoChild, mut into: std.bytes.Bytes) -> bool {
+    loop {
+        let n = c.read_stdout_within(mut into, 0) catch {
+            std.sys.IoError { kind, .. } => return kind is .TimedOut || kind is .WouldBlock
+        }
+        if n == 0 { return false }
+    }
+}
+
+linear struct Job { part: Part, child: std.sys.IoChild, since: u64, text: std.bytes.Bytes }
+
+/// The programs that run right now. Nothing here waits for one.
+pub linear struct Tools {
+    commands: Commands
+    jobs: Vec<Job>
+    again: Vec<Part>    // asked for while the same one was running
+    failed: Vec<Part>   // could not be started
+}
+
+pub fn Tools.new(move commands: Commands) -> Tools {
+    Tools { commands: commands, jobs: Vec.new_linear(), again: [], failed: [] }
+}
+
+pub fn Tools.running(t: Tools) -> u64 { t.jobs.len_linear() }
+
+pub fn Tools.ask(mut t: Tools, part: Part) needs { std.sys.Process, std.sys.Clock } {
+    for j in t.jobs.view_linear() {
+        if j.part == part {
+            if !t.again.contains(part) { t.again.push(part) }
+            return
+        }
+    }
+    let words = match part {
+        .Sound => t.commands.sound.clone()
+        .Net => t.commands.net.clone()
+        .Bluetooth => t.commands.bluetooth.clone()
+    }
+    let child = start(words) catch { std.sys.IoError { .. } => { t.failed.push(part); return } }
+    t.jobs.push_linear(Job { part: part, child: child, since: std.sys.Clock.now(), text: std.bytes.Bytes.new() })
+}
+
+fn put(mut s: Status, part: Part, text: str) -> bool {
+    match part {
+        .Sound => { let v = parse_sound(text); if s.sound == v { return false }; s.sound = v }
+        .Net => { let v = parse_net(text); if s.net == v { return false }; s.net = v }
+        .Bluetooth => { let v = parse_bluetooth(text); if s.bluetooth == v { return false }; s.bluetooth = v }
+    }
+    true
+}
+
+/// Takes in what has arrived. True if something is different now.
+pub fn Tools.collect(mut t: Tools, mut s: Status) -> bool needs { std.sys.Process, std.sys.Clock } {
+    let different = false
+    for p in std.mem.take(mut t.failed) { if put(mut s, p, "") { different = true } }
+    let now = std.sys.Clock.now()
+    let left: Vec<Job> = Vec.new_linear()
+    while !t.jobs.is_empty_linear() {
+        let .Ok(job) = try t.jobs.pop_linear() else { break }
+        let more = read_now(mut job.child, mut job.text)
+        if more && now - job.since < PATIENCE { left.push_linear(move job); continue }
+        let Job { part, child, since: _, text } = move job
+        child.abort()
+        let answer = if more { "" } else { text.to_str() catch { Malformed { .. } => "" } }
+        if put(mut s, part, answer) { different = true }
+    }
+    std.Vec.drain_with(std.mem.replace(mut t.jobs, move left)) { move j => let Job { child, .. } = move j; child.abort() }
+    for p in std.mem.take(mut t.again) { t.ask(p) }
+    different
+}
+
+pub fn Tools.close(move t: Tools) needs { std.sys.Process } {
+    let Tools { jobs, .. } = move t
+    std.Vec.drain_with(move jobs) { move j => let Job { child, .. } = move j; child.abort() }
+}
+
+/// A program that prints a line whenever something changes, such as `pactl subscribe`.
+pub linear struct Watcher {
+    words: Vec<str>
+    child: Option<std.sys.IoChild>
+    next: u64   // not started again before
+}
+
+const RESTART: u64 = 5_000_000_000
+
+pub fn Watcher.new(move words: Vec<str>) -> Watcher { Watcher { words: words, child: .None, next: 0 } }
+
+fn Watcher.keep(mut w: Watcher, move c: std.sys.IoChild) needs { std.sys.Process } {
+    match std.mem.replace(mut w.child, .Some(move c)) {
+        .Some(old) => old.abort()
+        .None => ()
+    }
+}
+
+/// True if it printed something since the last call. Starts it, also after it ended.
+pub fn Watcher.changed(mut w: Watcher) -> bool needs { std.sys.Process, std.sys.Clock } {
+    let now = std.sys.Clock.now()
+    match std.mem.take(mut w.child) {
+        .Some(c) => {
+            let text = std.bytes.Bytes.new()
+            if read_now(mut c, mut text) { w.keep(move c) } else { c.abort(); w.next = now + RESTART }
+            text.len() > 0
+        }
+        .None => {
+            if now >= w.next {
+                w.next = now + RESTART
+                match try start(w.words) {
+                    .Ok(c) => w.keep(move c)
+                    .Err(_) => ()
+                }
+            }
+            false
+        }
+    }
+}
+
+pub fn Watcher.close(move w: Watcher) needs { std.sys.Process } {
+    let Watcher { child, .. } = move w
+    match move child {
+        .Some(c) => c.abort()
+        .None => ()
+    }
+}
