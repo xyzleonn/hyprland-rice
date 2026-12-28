@@ -55,6 +55,8 @@ while read -r c; do
 done < <(compgen -c | grep -xE 'clang(-[0-9]+)?' | sort -u)
 [[ -n $cc ]] || stop "Clang 19 or newer is missing"
 
+# the packages in package.lock, which a fresh machine does not have yet
+"$blood_home/blood" pkg fetch || stop "could not get the packages in package.lock"
 BLOOD_CC=$(command -v "$cc") "$blood_home/blood" build bar.main -o "$tmp/rice-shell"
 "$tmp/rice-shell" --version > /dev/null || stop "the new program does not start"
 install -m755 "$tmp/rice-shell" out/.new && mv -f out/.new out/rice-shell

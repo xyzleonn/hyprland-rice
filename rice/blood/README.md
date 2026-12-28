@@ -31,6 +31,10 @@ Tests, from the repository root. The others open the shell on a hidden Sway and 
 ```
 
 ```bash
+python3 -B rice/tests/test_blood_build.py
+```
+
+```bash
 python3 -B rice/tests/test_blood_bar.py
 ```
 
