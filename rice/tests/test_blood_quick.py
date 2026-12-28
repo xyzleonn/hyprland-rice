@@ -25,8 +25,8 @@ class BloodQuick(ShellTest):
     tools = {
         **TOOLS,
         "pactl": f"""case "$1" in
-  subscribe) echo $$ >> "$HOME/helpers"; exec sleep 60 ;;
-  list) if [ -e "$HOME/.one" ]; then printf '%s\\n' '{SINKS}' | head -5; else printf '%s\\n' '{SINKS}'; fi ;;
+  subscribe) echo $$ >> "$HOME/helpers"; : >> "$HOME/events"; exec tail -n0 -f "$HOME/events" ;;
+  list) echo x >> "$HOME/lists"; echo "Event 'new' on client #5" >> "$HOME/events"; if [ -e "$HOME/.one" ]; then printf '%s\\n' '{SINKS}' | head -5; else printf '%s\\n' '{SINKS}'; fi ;;
   get-default-sink) cat "$HOME/sink" 2>/dev/null || echo one ;;
   set-default-sink) {LOG.format("pactl")}; echo "$2" > "$HOME/sink" ;;
 esac""",
@@ -39,7 +39,7 @@ exit 0""",
   "radio wifi") echo enabled ;;
   "-t -f TYPE device") echo wifi ;;
   *"device wifi list") printf ' :60:WPA2:New\\n*:90:WPA2:Home\\n' ;;
-  "-t -f TYPE,NAME connection show") echo "802-11-wireless:Home" ;;
+  "-t -f TYPE,NAME connection show") echo "802-11-wireless:Home"; [ -e "$HOME/.vpn" ] && echo "vpn:New"; true ;;
   --ask*) {LOG.format("nmcli")}; read -r pw; printf '%s' "$pw" > "$HOME/password"
      [ -e "$HOME/.slow" ] && sleep 2; [ -e "$HOME/.wrong" ] && exit 4; : > "$HOME/joined" ;;
   "connection delete"*) {LOG.format("nmcli")} ;;
@@ -82,7 +82,7 @@ esac""",
 
     def children(self):
         out = subprocess.run(["ps", "-o", "args=", "--ppid", str(self.bar.pid)], capture_output=True, text=True).stdout
-        return [c for c in out.splitlines() if "nmcli" not in c and "pactl" not in c and "sleep 60" not in c]
+        return [c for c in out.splitlines() if "nmcli" not in c and "pactl" not in c and "sleep 60" not in c and "tail -n0" not in c]
 
     def join_new(self, password):
         """To the Wi-Fi list, the second network, the password."""
@@ -192,6 +192,40 @@ esac""",
         self.assertTrue(wait(lambda: len(self.said("hyprctl")) == 1, 3))
         self.tell("night")  # while the first call still runs
         self.assertTrue(wait(lambda: self.said("hyprctl")[-1] == "hyprsunset identity", 4), self.said("hyprctl"))
+
+    def test_reading_does_not_set_off_the_next_reading(self):
+        self.open()
+        time.sleep(2)
+        self.assertLessEqual(len((self.home / "lists").read_text().splitlines()), 3)
+        with open(self.home / "events", "a") as f:
+            f.write("Event 'change' on sink #0\n")
+        self.assertTrue(wait(lambda: len((self.home / "lists").read_text().splitlines()) >= 2, 3))
+
+    def area(self):
+        return subprocess.run(["grim", "-t", "ppm", "-g", "890,50 390x400", "-"], env=self.env, capture_output=True, check=True).stdout
+
+    def test_joined_while_closed(self):
+        (self.home / ".slow").write_text("")
+        self.open()
+        self.keys("Down", "Down", "Down", "Return")
+        time.sleep(0.5)
+        before = self.area()
+        self.type("-k", "Down", "-k", "Return", "-s", "400", "pw", "-s", "200", "-k", "Return", "-s", "200", "-k", "Escape", "-k", "Escape")
+        self.assertTrue(self.gone())
+        self.assertTrue(wait(lambda: (self.home / "joined").exists(), 5))
+        time.sleep(0.5)
+        self.open()
+        self.keys("Down", "Down", "Down", "Return")
+        time.sleep(0.8)
+        self.shot("quick-after-join")
+        self.assertTrue(self.area() == before, "still says it is joining")
+
+    def test_a_profile_of_another_kind_stays(self):
+        (self.home / ".vpn").write_text("")
+        (self.home / ".wrong").write_text("")
+        self.join_new("nope")
+        time.sleep(1.5)
+        self.assertEqual([l for l in self.said("nmcli") if "delete" in l], [])
 
     def test_next_output(self):
         self.assertEqual(self.tell("output").returncode, 0)

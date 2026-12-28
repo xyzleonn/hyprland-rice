@@ -353,17 +353,29 @@ pub fn Quick.done(mut q: Quick, change: Change, worked: bool, asked: bool) {
         .Disconnect { address } => q.gadget_name(address)
         _ => return
     }
-    q.busy = .None
+    if q.busy == .Some(name.clone()) { q.busy = .None }
     if worked { return }
     match change {
         .JoinNew { .. } => {
             q.error = if asked { "Could not join $name. Check the password." } else { "Could not join $name." }
-            if asked && q.shown == .Wifi { q.asking = .Some(name); q.secret = "" }
+            if asked { q.ask_again(name) }
         }
-        .Join { .. } => q.error = "Could not join $name."
+        .Join { .. } => {
+            // the password of a saved network may have changed
+            let secured = for n in q.networks { if n.name == name { break n.lock == .Password } } else { false }
+            q.error = if secured { "Could not join $name. Check the password." } else { "Could not join $name." }
+            if secured { q.ask_again(name) }
+        }
         .Connect { .. } => q.error = "Could not connect $name."
         _ => q.error = "Could not disconnect $name."
     }
+}
+
+/// Opens the field again, unless something is being typed for another network.
+fn Quick.ask_again(mut q: Quick, move name: str) {
+    if q.shown != .Wifi || q.asking is .Some(_) { return }
+    q.asking = .Some(name)
+    q.secret = ""
 }
 
 fn Quick.gadget_name(q: Quick, address: str) -> str {
@@ -404,8 +416,13 @@ pub fn Quick.press(mut q: Quick, tap: Tap) {
         }
         .Erase => { if q.asking is .Some(_) { q.secret = without_last(q.secret) } }
         .Wheel { by } => {
-            if q.shown == .Main { q.step(by < 0.0); return }
+            if (by < 0.0) != (q.rolled < 0.0) { q.rolled = 0.0 } // turned around
             q.rolled += by
+            if q.shown == .Main {
+                while q.rolled >= WHEEL_STEP { q.rolled -= WHEEL_STEP; q.step(false) }
+                while q.rolled <= -WHEEL_STEP { q.rolled += WHEEL_STEP; q.step(true) }
+                return
+            }
             let count = q.row_count()
             let shown = q.rows()
             while q.rolled >= WHEEL_STEP { q.rolled -= WHEEL_STEP; if q.top + shown < count { q.top += 1 } }

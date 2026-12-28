@@ -9,6 +9,7 @@ pub enum Ask {
     Shots        // choose a kind of screenshot
     Night        // the night light on or off
     Output       // the next sound output
+    Close        // whatever panel is open, `no` if none is
 }
 
 /// An order, and who waits for the answer.
@@ -24,6 +25,7 @@ pub fn parse_ask(line: str) -> Option<Ask> {
         "shots" => .Some(.Shots)
         "night" => .Some(.Night)
         "output" => .Some(.Output)
+        "close" => .Some(.Close)
         _ => .None
     }
 }

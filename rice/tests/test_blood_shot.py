@@ -95,6 +95,13 @@ class BloodShot(ShellTest):
         self.assertIn("Screenshot failed", self.said())
         self.assertEqual(self.tell("shot", "sideways").returncode, 2)
 
+    def test_no_open_panel_in_the_picture(self):
+        self.focus("HEADLESS-1")
+        self.assertEqual(self.tell("shots").returncode, 0)
+        self.assertTrue(wait(lambda: self.pixel(640, 400) != GROUND, 3), "no panel")
+        self.assertEqual(self.tell("shot", "screen").returncode, 0)
+        self.assertEqual(self.color(self.folder()[0].read_bytes(), 640, 400), GROUND)
+
     def test_from_the_panel(self):
         self.focus("HEADLESS-1")
         self.assertEqual(self.tell("shots").returncode, 0)

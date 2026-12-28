@@ -17,6 +17,14 @@ pub fn Panel.order(mut p: Panel, ask: Ask, look: Look) -> bool needs { ui.Window
         .Quick => { p.launcher.shut(); p.clips.shut(); p.shots.shut(); p.quick.toggle(look) }
         .Night => { p.quick.switch_night(); true }
         .Output => { p.quick.cycle_output(); true }
+        .Close => {
+            let open = p.is_open()
+            p.launcher.shut()
+            p.quick.shut()
+            p.clips.shut()
+            p.shots.shut()
+            open
+        }
         .Clipboard => { p.launcher.shut(); p.quick.shut(); p.shots.shut(); p.clips.toggle(look) }
         .Shots => { p.launcher.shut(); p.quick.shut(); p.clips.shut(); p.shots.toggle(look) }
     }

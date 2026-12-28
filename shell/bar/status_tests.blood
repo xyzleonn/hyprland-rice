@@ -127,3 +127,14 @@ test "a watcher that ended says so when it runs again" {
         assert w.changed()
     }
 }
+
+test "a watcher can leave lines alone" {
+    provide { std.sys.Host } {
+        let w = Watcher.only(["sh", "-c", "echo \"Event 'new' on client #1\"; echo \"Event 'change' on sink-input #2\"; sleep 0.3; echo \"Event 'change' on sink #0\"; sleep 30"], ["on sink #", "on server"])
+        defer { w.close() }
+        let seen: u64 = 0
+        let early: u64 = 0
+        for i in 0..40u64 { if w.changed() { seen += 1; if i < 8 { early += 1 } }; std.sys.Clock.sleep(std.time.millis(20)) }
+        assert seen == 1 && early == 0
+    }
+}

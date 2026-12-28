@@ -230,11 +230,28 @@ pub linear struct Watcher {
     child: Option<std.sys.IoChild>
     next: u64   // not started again before
     ended: bool = false
+    only: Vec<str>             // if not empty, only lines with one of these count
+    held: std.bytes.Bytes      // the start of a line
 }
 
 const RESTART: u64 = 5_000_000_000
 
-pub fn Watcher.new(move words: Vec<str>) -> Watcher { Watcher { words: words, child: .None, next: 0 } }
+pub fn Watcher.new(move words: Vec<str>) -> Watcher { Watcher.only(words, []) }
+
+/// A program that also reports things of no interest, such as who asks it.
+pub fn Watcher.only(move words: Vec<str>, move only: Vec<str>) -> Watcher {
+    Watcher { words: words, child: .None, next: 0, only: only, held: std.bytes.Bytes.new() }
+}
+
+fn Watcher.counts(mut w: Watcher, got: [u8]) -> bool {
+    if w.only.is_empty() { return !got.is_empty() }
+    w.held.push_bytes(got)
+    let yes = false
+    for line in take_lines(mut w.held) {
+        for wanted in w.only { if line.contains(wanted) { yes = true } }
+    }
+    yes
+}
 
 fn Watcher.keep(mut w: Watcher, move c: std.sys.IoChild) needs { std.sys.Process } {
     match std.mem.replace(mut w.child, .Some(move c)) {
@@ -250,7 +267,7 @@ pub fn Watcher.changed(mut w: Watcher) -> bool needs { std.sys.Process, std.sys.
         .Some(c) => {
             let text = std.bytes.Bytes.new()
             if read_now(mut c, mut text) { w.keep(move c) } else { c.abort(); w.next = now + RESTART; w.ended = true }
-            text.len() > 0
+            w.counts(text.view_of())
         }
         .None => {
             let again = w.ended

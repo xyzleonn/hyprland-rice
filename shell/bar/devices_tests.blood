@@ -17,7 +17,7 @@ test "networks" {
     let got: Vec<str> = []
     for x in n { got.push(x.name.clone()) }
     assert got == ["Home", "Open one", "Caf:e \\ 1", "Office", "-x", "old"]
-    assert n[0] == Network { name: "Home", strength: 90, lock: .Password, active: true, saved: true }
+    assert n[0] == Network { name: "Home", strength: 90, lock: .Password, active: true, saved: true, taken: true }
     assert n[1].lock == .Open && !n[1].saved
     assert n[2].lock == .Password && n[2].saved
     assert n[3].lock == .Login && !n[3].saved

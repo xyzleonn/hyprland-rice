@@ -222,3 +222,35 @@ test "the password is drawn as dots" {
     assert dots("pö x") == "●●●●"
     assert dots("") == ""
 }
+
+test "a failed join leaves another password being typed alone" {
+    let q = panel()
+    row(mut q, .WifiList, 2)
+    q.press(.Add { text: "wrong" })
+    q.press(.Enter)
+    q.asking = .Some("Other")
+    q.secret = "half"
+    q.done(.JoinNew { name: "New" }, false, true)
+    assert q.asking == .Some("Other") && q.secret == "half"
+}
+
+test "a saved network with a changed password can be typed again" {
+    let q = panel()
+    row(mut q, .WifiList, 1)
+    assert deeds(mut q) == change(.Join { name: "Work" })
+    q.done(.Join { name: "Work" }, false, false)
+    assert q.asking == .Some("Work")
+    q.press(.Add { text: "new" })
+    q.press(.Enter)
+    assert deeds(mut q) == [Deed.Password { name: "Work", secret: "new" }]
+}
+
+test "a touchpad sends many small steps" {
+    let q = panel()
+    for _ in 0..11u64 { q.press(.Wheel { by: -1.0 }) }
+    assert deeds(mut q).is_empty()
+    for _ in 0..30u64 { q.press(.Wheel { by: -1.0 }) }
+    assert deeds(mut q) == change(.Volume { percent: 50 })
+    q.press(.Wheel { by: 40.0 })
+    assert deeds(mut q) == change(.Volume { percent: 45 })
+}

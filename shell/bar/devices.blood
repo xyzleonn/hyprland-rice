@@ -12,7 +12,8 @@ pub enum Lock {
 }
 
 @derive(Eq)
-pub struct Network { name: str, strength: u64, lock: Lock, active: bool, saved: bool }
+/// `taken`: a saved connection of any kind has this name.
+pub struct Network { name: str, strength: u64, lock: Lock, active: bool, saved: bool, taken: bool = false }
 
 @derive(Eq)
 pub struct Gadget { address: str, name: str, connected: bool }
@@ -94,13 +95,14 @@ pub fn connection_names(text: str, wifi: bool) -> Vec<str> {
 /// The one in use first, then the strongest. A network with several access points is listed once.
 pub fn read_networks(scan: str, connections: str) -> Vec<Network> {
     let saved = connection_names(connections, true)
+    let taken = connection_names(connections, false)
     let out: Vec<Network> = []
     for line in scan.lines() {
         let f = fields(line)
         if f.len() != 4 || f[3].trim().is_empty() { continue }
         let strength = std.num.parse_u64(f[1]) catch { _ => continue }
         let lock = if f[2].contains("802.1X") { Lock.Login } else if f[2].trim().is_empty() || f[2] == "--" { Lock.Open } else { Lock.Password }
-        let new = Network { name: f[3].clone(), strength: std.num.min(strength, 100), lock: lock, active: f[0] == "*", saved: saved.contains(f[3]) }
+        let new = Network { name: f[3].clone(), strength: std.num.min(strength, 100), lock: lock, active: f[0] == "*", saved: saved.contains(f[3]), taken: taken.contains(f[3]) }
         let known = false
         for n in mut out {
             if n.name != new.name { continue }

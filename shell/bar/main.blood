@@ -167,7 +167,7 @@ fn run(move first: std.os.Fd, mut control: Control) -> u8 needs { ui.WindowHost,
 
     let tools = Tools.new(Commands.system())
     defer { tools.close() }
-    let sound = Watcher.new(helper(["pactl", "subscribe"]))
+    let sound = Watcher.only(helper(["pactl", "subscribe"]), ["on sink #", "on server"])
     defer { sound.close() }
     let net = Watcher.new(helper(["nmcli", "monitor"]))
     defer { net.close() }
@@ -304,7 +304,13 @@ pub fn main() -> u8 {
         if args.len() == 2 && args[0] == "icon" { return print_icon(args[1]) }
         if args.len() == 2 && args[0] == "clip" { return print_clip(args[1]) }
         if args[0] == "shot" {
-            if args.len() == 2 && shot_mode(args[1]) is .Some(mode) { return run_shot(mode) }
+            if args.len() == 2 && shot_mode(args[1]) is .Some(mode) {
+                // no panel of ours belongs in the picture
+                if std.sys.Env.var("XDG_RUNTIME_DIR") is .Some(dir) {
+                    if tell(control_path(dir), ["close"]) == 0 { std.sys.Clock.sleep(std.time.millis(200)) }
+                }
+                return run_shot(mode)
+            }
             std.sys.Stdio.eprintln("usage: rice-shell shot copy|edit|text|save|screen")
             return 2
         }

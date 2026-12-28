@@ -49,12 +49,6 @@ fn volume_view(q: Quick, mut v: ui.View<Tap>) {
         }
         v.text_box("percent", "${s.percent} %", .Fixed(42.0), .Fixed(18.0), number)
     }
-    v.on_input() { move e =>
-        match e.kind {
-            .Wheel { dy, .. } => if dy == 0.0 { ui.Reply.Take } else { ui.Reply.Send(if dy < 0.0 { Tap.Right } else { Tap.Left }) }
-            _ => .Pass
-        }
-    }
     let frame = plate(q, .Outputs, mut v, false)
     let name = words_style(mut v, ink(q, .Outputs))
     let arrow = sign_style(mut v, ink(q, .Outputs))

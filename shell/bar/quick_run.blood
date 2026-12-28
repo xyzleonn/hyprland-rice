@@ -362,7 +362,10 @@ fn QuickRun.after(mut r: QuickRun, change: Change, worked: bool, asked: bool, ne
         s.scene.invalidate()
         r.open = .Some(s)
         r.read(part)
-    } else if !worked {
+    } else {
+        // the panel opens again as it was left, and must not say "Joining…" then
+        r.last.done(change, worked, asked)
+        if worked { return }
         match change {
             .Join { name } => tell_user("Could not join $name")
             .JoinNew { name } => tell_user("Could not join $name")
@@ -406,10 +409,10 @@ fn QuickRun.obey(mut r: QuickRun, mut s: Sheet<Quick, Tap>) needs { std.sys.Host
     for deed in std.mem.take(mut s.app.todo) {
         match deed {
             .Change { change } => {
-                let new = if change is .JoinNew { name } { !saved(s.app.networks, name) } else { false }
+                let new = if change is .JoinNew { name } { unused(s.app.networks, name) } else { false }
                 enqueue(mut r.queue, Todo { change: change.clone(), secret: "", asked: false, new_profile: new })
             }
-            .Password { name, secret } => enqueue(mut r.queue, Todo { change: .JoinNew { name: name.clone() }, secret: secret.clone(), asked: true, new_profile: !saved(s.app.networks, name) })
+            .Password { name, secret } => enqueue(mut r.queue, Todo { change: .JoinNew { name: name.clone() }, secret: secret.clone(), asked: true, new_profile: unused(s.app.networks, name) })
             .Night => r.set_night(s.app.night)
             .Session { what } => launch(leave_words(what))
             .Pair => launch(pair_words())
@@ -417,8 +420,9 @@ fn QuickRun.obey(mut r: QuickRun, mut s: Sheet<Quick, Tap>) needs { std.sys.Host
     }
 }
 
-fn saved(networks: Vec<Network>, name: str) -> bool {
-    for n in networks { if n.name == name { return n.saved } }
+/// Whether a failed join may delete the connection of this name: only if none had it before.
+fn unused(networks: Vec<Network>, name: str) -> bool {
+    for n in networks { if n.name == name { return !n.saved && !n.taken } }
     false
 }
 
