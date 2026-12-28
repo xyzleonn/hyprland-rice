@@ -19,7 +19,8 @@ struct Todo { change: Change, secret: str, asked: bool, new_profile: bool }
 linear struct Doing { change: Change, asked: bool, new_profile: bool, child: std.sys.IoChild, since: u64 }
 
 /// Turning the night light on or off. Tried again if `hyprsunset` is not there yet.
-linear struct Night { child: std.sys.IoChild, since: u64 }
+/// `on` is what this call asks for.
+linear struct Night { child: std.sys.IoChild, since: u64, on: bool }
 
 fn part_of(c: Change) -> Part {
     match c {
@@ -239,7 +240,10 @@ fn QuickRun.run_night(mut r: QuickRun) needs { std.sys.Host } {
             let job = move n
             let over = job.child.try_wait() catch { std.sys.IoError { .. } => .None }
             if over is .None && now - job.since < 5 * SECOND_NS { stop_night(std.mem.replace(mut r.night, .Some(move job))) } else {
-                if over is .Some(status) && status == (std.sys.Exit.Code { code: 0 }) { r.night_tries = 0 } else { r.night_due = now + 2 * SECOND_NS }
+                // switched again meanwhile: the new wish still has to be carried out
+                if job.on == r.night_on {
+                    if over is .Some(status) && status == (std.sys.Exit.Code { code: 0 }) { r.night_tries = 0 } else { r.night_due = now + 2 * SECOND_NS }
+                }
                 stop_night(.Some(move job))
             }
         }
@@ -247,7 +251,7 @@ fn QuickRun.run_night(mut r: QuickRun) needs { std.sys.Host } {
             if r.night_tries == 0 || now < r.night_due { return }
             r.night_tries -= 1
             let child = spawn_change(night_words(r.night_on), "") catch { std.sys.IoError { .. } => return }
-            stop_night(std.mem.replace(mut r.night, .Some(Night { child: child, since: now })))
+            stop_night(std.mem.replace(mut r.night, .Some(Night { child: child, since: now, on: r.night_on })))
         }
     }
 }

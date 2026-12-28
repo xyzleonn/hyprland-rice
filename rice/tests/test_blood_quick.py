@@ -52,7 +52,8 @@ case "$*" in
   "devices Connected") ;;
   *) echo "$@" >> "$HOME/bluetooth.log" ;;
 esac""",
-        "hyprctl": LOG.format("hyprctl"),
+        "hyprctl": LOG.format("hyprctl") + """
+[ -e "$HOME/.slow" ] && sleep 1; exit 0""",
         "notify-send": LOG.format("notify"),
         "loginctl": LOG.format("loginctl"),
         "hyprshutdown": LOG.format("hyprshutdown"),
@@ -184,6 +185,13 @@ esac""",
         self.assertEqual(self.said("hyprctl")[-1], "hyprsunset temperature 4000")
         self.assertTrue(wait(lambda: self.tell("night").returncode == 0, 3))
         self.assertTrue(wait(lambda: self.said("hyprctl")[-1] == "hyprsunset identity", 3), self.said("hyprctl"))
+
+    def test_night_light_switched_twice_quickly(self):
+        (self.home / ".slow").write_text("")
+        self.tell("night")
+        self.assertTrue(wait(lambda: len(self.said("hyprctl")) == 1, 3))
+        self.tell("night")  # while the first call still runs
+        self.assertTrue(wait(lambda: self.said("hyprctl")[-1] == "hyprsunset identity", 4), self.said("hyprctl"))
 
     def test_next_output(self):
         self.assertEqual(self.tell("output").returncode, 0)
