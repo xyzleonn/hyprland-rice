@@ -198,9 +198,9 @@ run(mod .. " + SHIFT + R", scripts .. "restart-shell",    "Desktop: Restart the 
 
 run(mod .. " + V", blood .. "clipboard || " .. shell .. "toggle clipboard", "Tools: Clipboard history")
 run(mod .. " + period",    shell .. "launcher emoji",     "Tools: Emoji and symbols")
-run(mod .. " + P", "[ -x ~/.local/bin/rice-shell ] && exec " .. blood .. "shot copy || " .. scripts .. "screenshot copy", "Tools: Copy screen area")
+run(mod .. " + P", "test -x ~/.local/bin/rice-shell && exec " .. blood .. "shot copy || " .. scripts .. "screenshot copy", "Tools: Copy screen area")
 run(mod .. " + SHIFT + P", blood .. "shots || " .. shell .. "toggle screenshot", "Tools: More screenshots")
-run(mod .. " + SHIFT + T", "[ -x ~/.local/bin/rice-shell ] && exec " .. blood .. "shot text || " .. scripts .. "screenshot text", "Tools: Copy text from the screen")
+run(mod .. " + SHIFT + T", "test -x ~/.local/bin/rice-shell && exec " .. blood .. "shot text || " .. scripts .. "screenshot text", "Tools: Copy text from the screen")
 
 run(mod .. " + Escape",         "loginctl lock-session",     "Session: Lock")
 run(mod .. " + SHIFT + Escape", blood .. "quick || " .. shell .. "toggle dashboard", "Session: Log off, reboot, power off")

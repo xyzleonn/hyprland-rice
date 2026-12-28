@@ -35,6 +35,10 @@ python3 -B rice/tests/test_blood_build.py
 ```
 
 ```bash
+python3 -B rice/tests/test_blood_binds.py
+```
+
+```bash
 python3 -B rice/tests/test_blood_bar.py
 ```
 
