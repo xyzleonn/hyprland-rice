@@ -229,6 +229,7 @@ pub linear struct Watcher {
     words: Vec<str>
     child: Option<std.sys.IoChild>
     next: u64   // not started again before
+    ended: bool = false
 }
 
 const RESTART: u64 = 5_000_000_000
@@ -242,20 +243,21 @@ fn Watcher.keep(mut w: Watcher, move c: std.sys.IoChild) needs { std.sys.Process
     }
 }
 
-/// True if it printed something since the last call. Starts it, also after it ended.
+/// True if it printed something since the last call, or runs again and may have missed something.
 pub fn Watcher.changed(mut w: Watcher) -> bool needs { std.sys.Process, std.sys.Clock } {
     let now = std.sys.Clock.now()
     match std.mem.take(mut w.child) {
         .Some(c) => {
             let text = std.bytes.Bytes.new()
-            if read_now(mut c, mut text) { w.keep(move c) } else { c.abort(); w.next = now + RESTART }
+            if read_now(mut c, mut text) { w.keep(move c) } else { c.abort(); w.next = now + RESTART; w.ended = true }
             text.len() > 0
         }
         .None => {
+            let again = w.ended
             if now >= w.next {
                 w.next = now + RESTART
                 match try start(w.words) {
-                    .Ok(c) => w.keep(move c)
+                    .Ok(c) => { w.keep(move c); w.ended = false; return again }
                     .Err(_) => ()
                 }
             }

@@ -63,6 +63,14 @@ class BloodShell(unittest.TestCase):
         self.assertEqual(self.lines("starts"), ["x"])
         self.assertEqual(self.lines("told"), [])
 
+    def test_back_to_the_old_bar(self):
+        # the program was deleted while it runs, and the restart comes from the shell itself
+        self.program("bin/qs", '[ "$1" = list ] && { echo "[]"; exit; }; echo "bar=$RICE_BLOOD_BAR" >> "$HOME/qs"')
+        self.program("bin/pkill", '[ -e "$HOME/killed" ] && exit 1; echo "$@" > "$HOME/killed"')
+        subprocess.run([str(SCRIPTS / "restart-shell")], env={**self.env, "RICE_BLOOD_BAR": "1"}, timeout=10)
+        self.assertIn("-x rice-shell", " ".join(self.lines("killed")))
+        self.assertEqual(self.lines("qs"), ["bar="])
+
 
 if __name__ == "__main__":
     unittest.main()

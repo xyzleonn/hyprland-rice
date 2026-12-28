@@ -78,7 +78,7 @@ fn item_width(i: Item, mut v: ui.View<Msg>) -> f32 {
 /// As much of the title as fits.
 fn fitting(title: str, room: f32, mut v: ui.View<Msg>) -> str {
     let whole = short(title, 200)
-    if v.measure_text(whole, text_font()) <= room { return whole }
+    if whole.is_empty() || v.measure_text(whole, text_font()) <= room { return whole }
     let low: u64 = 1
     let high: u64 = 200
     while low + 1 < high {
@@ -132,7 +132,7 @@ pub fn draw_bar(m: Model, mut v: ui.View<Msg>) {
     // centered on the screen, so the wider side decides
     let side = if left_w > right_w { left_w } else { right_w }
     let room = v.width() - 2.0 * (EDGE + side + 2.0 * EDGE + PAD)
-    let title = if m.monitor.title.is_empty() || room < 40.0 { "" } else { fitting(m.monitor.title, room, mut v) }
+    let title = if room < 40.0 { "" } else { fitting(m.monitor.title, room, mut v) }
 
     let plate = v.style(ui.Style { bg: .Some(l.surface.with_alpha(0.75)), radius: 13.0 })
     let words = v.style(ui.Style { color: .Some(l.text), font: text_font() })

@@ -115,3 +115,15 @@ test "an action does not wait and reads the sound afterwards" {
         assert t.act(["true"])
     }
 }
+
+test "a watcher that ended says so when it runs again" {
+    provide { std.sys.Host } {
+        let w = Watcher.new(["true"])
+        defer { w.close() }
+        assert !w.changed()
+        std.sys.Clock.sleep(std.time.millis(100))
+        assert !w.changed()
+        w.next = 0
+        assert w.changed()
+    }
+}

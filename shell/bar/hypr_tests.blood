@@ -38,14 +38,14 @@ test "events" {
 }
 
 test "order of the monitors comes from the settings" {
-    assert read_order("{\"primary\":\"HDMI-A-1\",\"monitors\":[{\"name\":\"DP-1\",\"mode\":\"x\"},{\"name\":\"HDMI-A-1\"}],\"gaps\":5}") == ["HDMI-A-1", "DP-1"]
-    assert read_order("").len() == 0
-    assert read_order("{\"primary\":\"\",\"monitors\":[]}").len() == 0
-    assert read_order("{\"primary\":3}").len() == 0
+    assert read_order("{\"primary\":\"HDMI-A-1\",\"monitors\":[{\"name\":\"DP-1\",\"mode\":\"x\"},{\"name\":\"HDMI-A-1\"}],\"gaps\":5}") == Order { primary: "HDMI-A-1", known: ["DP-1", "HDMI-A-1"] }
+    assert read_order("") == Order {}
+    assert read_order("{\"primary\":\"\",\"monitors\":[]}") == Order {}
+    assert read_order("{\"primary\":3}") == Order {}
 }
 
 test "monitors with their workspaces and titles" {
-    let order: Vec<str> = ["DP-1"]
+    let order = Order { primary: "", known: ["DP-1"] }
     let all = read_monitors(MONITORS, WORKSPACES, CLIENTS, order)?
     assert all.len() == 2
     assert all[0].name == "DP-1"
@@ -69,7 +69,7 @@ test "monitors with their workspaces and titles" {
 }
 
 test "the other monitor first" {
-    let order: Vec<str> = ["HDMI-A-1", "DP-1"]
+    let order = Order { primary: "HDMI-A-1", known: ["DP-1", "HDMI-A-1"] }
     let all = read_monitors(MONITORS, "[]", "[]", order)?
     assert all[0].name == "HDMI-A-1"
     assert all[0].spaces[0].id == 1
@@ -78,8 +78,7 @@ test "the other monitor first" {
 }
 
 test "broken answers fail" {
-    let none: Vec<str> = []
-    assert (try read_monitors("unknown request", "[]", "[]", none)).is_err()
+    assert (try read_monitors("unknown request", "[]", "[]", Order {})).is_err()
 }
 
 test "long titles are cut" {
@@ -129,4 +128,41 @@ test "lines that arrive in pieces" {
     b.push_str("o>>2\nthree\n")
     assert take_lines(mut b) == ["two>>2", "three"]
     assert b.len() == 0
+}
+
+test "a monitor that is not plugged in keeps its workspaces" {
+    let all = read_monitors(MONITORS, "[]", "[]", Order { primary: "DP-9", known: ["DP-1", "DP-9", "HDMI-A-1"] })?
+    // DP-9 has 1 to 5, DP-1 has 6 to 10, HDMI-A-1 has 21 to 25
+    assert all.len() == 2
+    assert all[0].name == "DP-1"
+    assert all[0].spaces[0] == Space { id: 6, n: 1, active: false, windows: 0 }
+    let last = all[1].spaces.len() - 1
+    assert all[1].name == "HDMI-A-1"
+    assert all[1].spaces[last] == Space { id: 25, n: 5, active: false, windows: 0 }
+    // a main monitor nobody knows does not count, as in hypr/spaces.lua
+    let other = read_monitors(MONITORS, "[]", "[]", Order { primary: "DP-9", known: ["DP-1"] })?
+    assert other[0].spaces[0].id == 1
+    // but one that is connected does
+    let main = read_monitors(MONITORS, "[]", "[]", Order { primary: "HDMI-A-1", known: ["DP-1"] })?
+    assert main[0].name == "HDMI-A-1"
+    assert main[0].spaces[0].id == 1
+    assert main[1].spaces[0].id == 6
+}
+
+test "broken bytes lose only themselves" {
+    let b = std.bytes.Bytes.new()
+    b.push_str("windowtitlev2>>1,a")
+    b.push_byte(0xffu8)
+    b.push_byte(0xe2u8)
+    b.push_str("b ä🎵\nworkspacev2>>3,3\n")
+    assert take_lines(mut b) == ["windowtitlev2>>1,a��b ä🎵", "workspacev2>>3,3"]
+    // broken windows do not hide the workspaces
+    assert read_monitors(MONITORS, WORKSPACES, "", Order {})?.len() == 2
+}
+
+test "signs without a letter form are left out" {
+    assert short("🎵 Song – Artist ❤️ 👨‍👩‍👧 live", 80) == "Song – Artist ❤ live"
+    assert short("  nvim", 80) == "nvim"
+    assert short("🎵", 80) == ""
+    assert short("🎵🎵🎵abcd", 4) == "abcd"
 }

@@ -62,28 +62,31 @@ pub fn parse_event(line: str) -> Event {
     if refresh.contains(name) { .Refresh } else { .Ignore }
 }
 
-/// The monitors as the settings order them, the main one first. Broken settings: none.
-pub fn read_order(settings: str) -> Vec<str> {
-    let raw = std.json.decode<RawSettings>(settings) catch { std.json.Bad { .. } => return [] }
-    let out: Vec<str> = []
-    if !raw.primary.is_empty() { out.push(raw.primary.clone()) }
-    for m in raw.monitors {
-        if !m.name.is_empty() && !out.contains(m.name) { out.push(m.name.clone()) }
-    }
-    out
+/// How the settings order the monitors, also those that are not plugged in.
+@derive(Eq)
+pub struct Order { primary: str = "", known: Vec<str> = [] }
+
+/// Broken settings: no order.
+pub fn read_order(settings: str) -> Order {
+    let raw = std.json.decode<RawSettings>(settings) catch { std.json.Bad { .. } => return Order {} }
+    let known: Vec<str> = []
+    for m in raw.monitors { if !m.name.is_empty() { known.push(m.name.clone()) } }
+    Order { primary: raw.primary.clone(), known: known }
 }
 
 /// `monitors`, `workspaces` and `clients` are what Hyprland answers to `j/...`.
-pub fn read_monitors(monitors: str, workspaces: str, clients: str, order: Vec<str>) -> Vec<Monitor> fails { std.json.Bad } {
+pub fn read_monitors(monitors: str, workspaces: str, clients: str, order: Order) -> Vec<Monitor> fails { std.json.Bad } {
     let raw = std.json.decode<Vec<RawMonitor>>(monitors)?
     let spaces = std.json.decode<Vec<RawSpace>>(workspaces)?
-    let windows = std.json.decode<Vec<RawClient>>(clients)?
+    // only for the titles
+    let windows = std.json.decode<Vec<RawClient>>(clients) catch { std.json.Bad { .. } => [] }
     raw.sort_by() { a, b => a.id.cmp(b.id) }
+    // As M.monitors in hypr/spaces.lua: a monitor that is not plugged in keeps its numbers.
+    let known = order.known.clone()
+    for m in raw { known.push(m.name.clone()) }
     let names: Vec<str> = []
-    for name in order {
-        for m in raw { if m.name == name { names.push(name.clone()) } }
-    }
-    for m in raw { if !names.contains(m.name) { names.push(m.name.clone()) } }
+    if known.contains(order.primary) { names.push(order.primary.clone()) }
+    for name in known { if !names.contains(name) { names.push(name.clone()) } }
 
     let out: Vec<Monitor> = []
     let slot: i64 = 0
@@ -120,19 +123,33 @@ pub fn read_monitors(monitors: str, workspaces: str, clients: str, order: Vec<st
     out
 }
 
-/// One line with at most `most` characters.
+/// Signs the fonts of the bar cannot draw: emoji, what joins them, and the private signs of icon fonts.
+fn drawable(c: u32) -> bool {
+    !(c >= 0x1f000 && c <= 0x1faff || c >= 0xe000 && c <= 0xf8ff || c >= 0xe0000
+        || c >= 0xfe00 && c <= 0xfe0f || c >= 0x200b && c <= 0x200f || c >= 0x2028 && c <= 0x202e || c >= 0x2060 && c <= 0x206f || c == 0x20e3 || c == 0xfeff)
+}
+
+/// One line with at most `most` characters, without signs that would be empty boxes.
 pub fn short(title: str, most: u64) -> str {
+    let clean = ""
     let total: u64 = 0
-    for _ in title.chars() { total += 1 }
-    let keep = if total > most { std.num.max(most, 1) - 1 } else { total }
-    let out = ""
-    let n: u64 = 0
+    let gap = false
     for c in title.chars() {
-        if n == keep { break }
-        if c < 32 || c == 127 { out.push(" ") } else { std.text.push_char(mut out, c) }
+        if c <= 32 || c == 127 { gap = total > 0; continue }
+        if !drawable(c) { continue }
+        if gap { clean.push(" "); total += 1; gap = false }
+        std.text.push_char(mut clean, c)
+        total += 1
+    }
+    if total <= most { return clean }
+    let out = ""
+    let n: u64 = 1
+    for c in clean.chars() {
+        if n >= most { break }
+        std.text.push_char(mut out, c)
         n += 1
     }
-    if total > most { out.push("…") }
+    out.push("…")
     out
 }
 
@@ -157,15 +174,40 @@ pub fn socket_path(name: str) -> Option<str> needs { std.sys.Env } {
     .Some("$run/hypr/$which/$name")
 }
 
+/// Text out of bytes. Hyprland passes on titles as they are, so a broken byte must not cost the rest.
+pub fn lossy(bytes: [u8]) -> str {
+    let whole: Option<str> = try std.text.from_utf8_slice(bytes)
+    if whole is .Some(t) { return t }
+    let out = ""
+    let i: u64 = 0
+    let good: u64 = 0   // start of a stretch that is fine
+    while i < bytes.len() {
+        let b = bytes[i]
+        let size: u64 = if b < 0x80 { 1 } else if b >= 0xf0 { 4 } else if b >= 0xe0 { 3 } else if b >= 0xc0 { 2 } else { 0 }
+        let fine = size == 1
+        if size > 1 && i + size <= bytes.len() {
+            let one: Option<str> = try std.text.from_utf8_slice(bytes[i..i + size])
+            fine = one.is_some()
+        }
+        if fine { i += size; continue }
+        out.push(std.text.from_utf8_slice(bytes[good..i]) catch { Malformed { .. } => "" })
+        out.push("\u{fffd}")
+        i += 1
+        good = i
+    }
+    out.push(std.text.from_utf8_slice(bytes[good..bytes.len()]) catch { Malformed { .. } => "" })
+    out
+}
+
 /// Asks Hyprland one thing and waits for the answer.
-pub fn request(command: str) -> str needs { std.sys.Env, std.sys.Unix, std.sys.Net } fails { std.sys.IoError, std.Malformed } {
+pub fn request(command: str) -> str needs { std.sys.Env, std.sys.Unix, std.sys.Net } fails { std.sys.IoError } {
     let .Some(path) = socket_path(".socket.sock") else { return "" }
     let fd = std.sys.Unix.connect(path)?
     defer { std.sys.Net.close(move fd) catch { std.sys.IoError { .. } => () } }
     std.sys.Net.send(fd, std.bytes.of_str(command).view_of())?
     let into = std.bytes.Bytes.new()
     while std.sys.Net.recv(fd, mut into)? > 0 {}
-    into.to_str()?
+    lossy(into.view_of())
 }
 
 @derive(std.Json)
@@ -192,7 +234,7 @@ pub fn take_lines(mut into: std.bytes.Bytes) -> Vec<str> {
     let end = all.len()
     while end > 0 && all[end - 1] != 10u8 { end -= 1 }
     if end == 0 { return [] }
-    let text = std.text.from_utf8_slice(all[0..end]) catch { Malformed { .. } => "" }
+    let text = lossy(all[0..end])
     let rest = std.bytes.Bytes.new()
     rest.push_bytes(all[end..all.len()])
     into = rest

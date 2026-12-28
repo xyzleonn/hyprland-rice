@@ -184,7 +184,13 @@ fn run(socket: std.os.Fd) -> u8 needs { ui.WindowHost, ui.WaylandHost, std.sys.H
             seconds += 1
             w.clock_now()
             w.look = next_look(w.look, small(colors))
-            if seconds % 30 == 0 { w.status.battery = read_battery(POWER); tools.ask(.Bluetooth) }
+            if seconds % 30 == 0 { 
+                // sound and network too, in case a change was missed or an answer took too long
+                w.status.battery = read_battery(POWER)
+                tools.ask(.Sound)
+                tools.ask(.Net)
+                tools.ask(.Bluetooth)
+            }
             cover(mut bars, mut w)
         }
 

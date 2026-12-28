@@ -34,6 +34,8 @@ Tests, from the repository root. The second one opens the bar on a hidden Sway a
 python3 -B rice/tests/test_blood_bar.py
 ```
 
+Known gap: Blood's UI library cannot draw emoji, and draws Chinese, Japanese and Korean as empty boxes. Emoji are left out of titles and network names.
+
 `shell/vendor/` holds a pinned copy of Blood's UI library, see the README there.
 
 ## Pilot: calc

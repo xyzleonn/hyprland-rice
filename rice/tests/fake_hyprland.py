@@ -26,7 +26,7 @@ class FakeHyprland:
 
     def send(self, *lines):
         for c in list(self.listeners):
-            c.sendall("".join(line + "\n" for line in lines).encode())
+            c.sendall("".join(line + "\n" for line in lines).encode("utf-8", "surrogateescape"))
 
     def close_events(self):
         for c in self.listeners:
@@ -68,7 +68,7 @@ class FakeHyprland:
                 if command == "j/layers":
                     text = json.dumps(self._layers())
                 elif command.startswith("j/") and name in self.data:
-                    text = json.dumps(self.data[name])
+                    text = json.dumps(self.data[name], ensure_ascii=False)
                 else:
                     text = "ok"
-            c.sendall(text.encode())
+            c.sendall(text.encode("utf-8", "surrogateescape"))  # "\udcff" is the broken byte ff

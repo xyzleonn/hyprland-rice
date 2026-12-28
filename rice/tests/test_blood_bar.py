@@ -150,6 +150,12 @@ class BloodBar(unittest.TestCase):
         self.hypr.close_events()
         self.assertEqual(self.bar.wait(5), 0)
 
+    def test_title_that_is_not_utf8(self):
+        self.hypr.set(*data(active=3, title="old \udcff program 🎵"))
+        self.hypr.send("windowtitlev2>>1,old \udcff program", "workspacev2>>3,3")
+        self.assertTrue(wait(lambda: self.red(3), 1.5))
+        self.shot("broken-title")
+
     def told(self):
         return [w for w in self.log.read_text().splitlines() if not w.startswith("get-volume")] if self.log.exists() else []
 
