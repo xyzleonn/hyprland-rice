@@ -14,9 +14,9 @@ COLORS = {"surface": "#121318", "raised": "#292a2f", "text": "#e3e1e9", "muted":
 # Stand-ins for the system's tools. wpctl keeps a log of what it was told.
 TOOLS = {
     "wpctl": """echo "$@" >> "$HOME/wpctl.log"; [ "$1" = get-volume ] && echo "Volume: 0.45"; exit 0""",
-    "nmcli": """[ "$1" = monitor ] && exec sleep 60; echo "wifi:connected:Home"; echo "ethernet:unavailable:" """,
+    "nmcli": """[ "$1" = monitor ] && echo $$ >> "$HOME/helpers" && exec sleep 60; echo "wifi:connected:Home"; echo "ethernet:unavailable:" """,
     "bluetoothctl": """[ "$1" = show ] && echo "Powered: yes" || echo "Device 00:11 Mouse" """,
-    "pactl": "exec sleep 60",
+    "pactl": """echo $$ >> "$HOME/helpers"; exec sleep 60""",
 }
 CONFIG = """output HEADLESS-1 resolution 1280x300 position 0 0
 output HEADLESS-2 resolution 1280x300 position 1280 0
@@ -147,8 +147,33 @@ class BloodBar(unittest.TestCase):
         time.sleep(1)
         self.assertGreater(self.hypr.requests.count("j/monitors"), 0)
         self.assertLessEqual(self.hypr.requests.count("j/monitors"), 3)
+        # Hyprland drops the connection, but goes on
+        self.hypr.set(*data(active=4))
         self.hypr.close_events()
+        self.assertTrue(wait(lambda: self.red(4), 2), "no new connection")
+        self.hypr.set(*data(active=5))
+        self.hypr.send("workspacev2>>5,5")
+        self.assertTrue(wait(lambda: self.red(5), 2), "the new connection is not read")
+        self.hypr.close()
         self.assertEqual(self.bar.wait(5), 0)
+
+    def test_hyprland_does_not_answer(self):
+        self.hypr.silent = True
+        self.hypr.send("workspacev2>>3,3")
+        time.sleep(1.5)
+        self.paint(primary="#00ff00")
+        self.assertTrue(wait(lambda: self.button(1)[1] > 200, 3), "the bar waits for ever")
+        self.hypr.silent = False
+        self.hypr.set(*data(active=3))
+        self.hypr.send("workspacev2>>3,3")
+        self.assertTrue(wait(lambda: self.button(3)[1] > 200, 3))
+
+    def test_helpers_end_with_the_bar(self):
+        helpers = self.colors.parents[3] / "helpers"
+        self.assertTrue(wait(lambda: helpers.exists() and len(helpers.read_text().split()) == 2))
+        self.bar.terminate()
+        self.bar.wait(5)
+        self.assertTrue(wait(lambda: not [p for p in helpers.read_text().split() if Path("/proc", p).exists()], 2), "helpers are left")
 
     def test_title_that_is_not_utf8(self):
         self.hypr.set(*data(active=3, title="old \udcff program 🎵"))

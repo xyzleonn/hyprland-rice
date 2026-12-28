@@ -17,7 +17,7 @@ while :; do
     done
     crashes="$recent"
     if [ $count -ge 5 ]; then
-        notify-send -u critical "The bar keeps crashing" "Super + Shift + R starts it again."
+        notify-send -u critical "The bar keeps crashing" "Super + Shift + R starts it again. For the old bar: rm ~/.local/bin/rice-shell first."
         exit 1
     fi
     sleep 0.5

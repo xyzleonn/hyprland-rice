@@ -10,9 +10,10 @@ class FakeHyprland:
         folder = Path(folder)
         folder.mkdir(parents=True)
         self.data = {"monitors": [], "workspaces": [], "clients": []}
-        self.requests, self.listeners, self.pid, self.last = [], [], 0, 0
+        self.requests, self.listeners, self.pid = [], [], 0
+        self.silent = False  # takes requests, but does not answer
         self.lock = threading.Lock()
-        self.ends = []
+        self.ends, self.kept = [], []
         for name, serve in ((".socket.sock", self._answer), (".socket2.sock", self._listen)):
             s = socket.socket(socket.AF_UNIX)
             s.bind(str(folder / name))
@@ -30,14 +31,15 @@ class FakeHyprland:
 
     def close_events(self):
         for c in self.listeners:
-            c.shutdown(socket.SHUT_RDWR)
             c.close()
         self.listeners = []
 
     def close(self):
         self.close_events()
         for s in self.ends:
+            s.shutdown(socket.SHUT_RDWR)  # or the thread in accept() keeps it open
             s.close()
+        self.ends = []
 
     def _accept(self, s, serve):
         while True:
@@ -60,6 +62,9 @@ class FakeHyprland:
         return out
 
     def _answer(self, c):
+        if self.silent:
+            self.kept.append(c)
+            return
         with c:
             command = c.recv(4096).decode()
             with self.lock:

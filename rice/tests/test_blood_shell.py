@@ -41,6 +41,7 @@ class BloodShell(unittest.TestCase):
     def test_crash_loop(self):
         self.bar("exit 1")
         self.assertEqual(self.run_it(), (5, 1))
+        self.assertIn("rm ~/.local/bin/rice-shell", self.lines("told")[0])
 
     def test_starts_again_after_a_crash(self):
         self.bar('[ "$(wc -l < "$HOME/starts")" -ge 3 ] && exit 0; kill -SEGV $$')

@@ -199,14 +199,28 @@ pub fn lossy(bytes: [u8]) -> str {
     out
 }
 
+/// How long Hyprland may take for an answer.
+const ANSWER: u64 = 1_000_000_000
+
 /// Asks Hyprland one thing and waits for the answer.
-pub fn request(command: str) -> str needs { std.sys.Env, std.sys.Unix, std.sys.Net } fails { std.sys.IoError } {
+pub fn request(command: str) -> str needs { std.sys.Env, std.sys.Unix, std.sys.Net, std.sys.Clock } fails { std.sys.IoError } {
     let .Some(path) = socket_path(".socket.sock") else { return "" }
     let fd = std.sys.Unix.connect(path)?
     defer { std.sys.Net.close(move fd) catch { std.sys.IoError { .. } => () } }
     std.sys.Net.send(fd, std.bytes.of_str(command).view_of())?
     let into = std.bytes.Bytes.new()
-    while std.sys.Net.recv(fd, mut into)? > 0 {}
+    std.sys.Net.set_nonblocking(fd, true)?
+    let began = std.sys.Clock.now()
+    loop {
+        let n = std.sys.Net.recv(fd, mut into) catch {
+            std.sys.IoError { kind, path } => {
+                if !(kind is .WouldBlock) || std.sys.Clock.now() - began > ANSWER { fail std.sys.IoError { kind: kind, path: path } }
+                std.sys.Clock.sleep(std.time.millis(1))
+                continue
+            }
+        }
+        if n == 0 { break }
+    }
     lossy(into.view_of())
 }
 

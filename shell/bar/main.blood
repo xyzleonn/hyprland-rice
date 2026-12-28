@@ -25,7 +25,7 @@ fn World.model(w: World, name: str) -> Option<Model> {
     .None
 }
 
-fn ask(command: str) -> Option<str> needs { std.sys.Env, std.sys.Unix, std.sys.Net } {
+fn ask(command: str) -> Option<str> needs { std.sys.Env, std.sys.Unix, std.sys.Net, std.sys.Clock } {
     let text: Option<str> = try request(command)
     text
 }
@@ -33,7 +33,7 @@ fn ask(command: str) -> Option<str> needs { std.sys.Env, std.sys.Unix, std.sys.N
 fn home(path: str) -> str needs { std.sys.Env } { "${std.sys.Env.var("HOME") ?? ""}/$path" }
 
 /// Reads everything from Hyprland. What it does not answer stays as it was.
-fn World.refresh(mut w: World) needs { std.sys.Env, std.sys.Unix, std.sys.Net, std.sys.Fs } {
+fn World.refresh(mut w: World) needs { std.sys.Env, std.sys.Unix, std.sys.Net, std.sys.Fs, std.sys.Clock } {
     let .Some(monitors) = ask("j/monitors") else { return }
     let .Some(spaces) = ask("j/workspaces") else { return }
     let .Some(clients) = ask("j/clients") else { return }
@@ -65,7 +65,7 @@ fn Bar.round(mut b: Bar, wait_ms: u64) -> bool needs { ui.WindowHost } {
 }
 
 /// Opens a bar on the output with this number. Only once it is there does Hyprland say which monitor that is.
-fn open_bar(mut w: World, output: u32) -> Option<Bar> needs { ui.WindowHost, ui.WaylandHost, std.sys.Env, std.sys.Unix, std.sys.Net } {
+fn open_bar(mut others: Vec<Bar>, mut w: World, output: u32) -> Option<Bar> needs { ui.WindowHost, ui.WaylandHost, std.sys.Env, std.sys.Unix, std.sys.Net, std.sys.Clock } {
     let name = "rice-bar-$output-${w.serial}"
     w.serial += 1
     let win = ui.Window.open_layer(1280.0, HEIGHT, name, .Dark, .FloatingPanel {}, ui.WaylandOptions {
@@ -82,6 +82,7 @@ fn open_bar(mut w: World, output: u32) -> Option<Bar> needs { ui.WindowHost, ui.
             if layer_monitor(layers, name, w.pid) is .Some(monitor) { bar.monitor = monitor; return .Some(bar) }
         }
         if !bar.round(25) { break }
+        for b in mut others { let _ = b.round(0) } // they go on meanwhile
     }
     bar.win.close()
     .None
@@ -102,7 +103,7 @@ fn covered(bars: Vec<Bar>, name: str) -> bool {
 const TRIES: u64 = 5
 
 /// A bar for every monitor that has none.
-fn cover(mut bars: Vec<Bar>, mut w: World) needs { ui.WindowHost, ui.WaylandHost, std.sys.Env, std.sys.Unix, std.sys.Net } {
+fn cover(mut bars: Vec<Bar>, mut w: World) needs { ui.WindowHost, ui.WaylandHost, std.sys.Env, std.sys.Unix, std.sys.Net, std.sys.Clock } {
     if w.tries >= TRIES { return }
     let counted = false
     for output in 0..w.monitors.len() {
@@ -110,7 +111,7 @@ fn cover(mut bars: Vec<Bar>, mut w: World) needs { ui.WindowHost, ui.WaylandHost
         for m in w.monitors { if !covered(bars, m.name) { missing = true } }
         if !missing { return }
         if !counted { counted = true; w.tries += 1 }
-        let .Some(bar) = open_bar(mut w, output.to_u32()) else { continue }
+        let .Some(bar) = open_bar(mut bars, mut w, output.to_u32()) else { continue }
         // the outputs may be numbered in another way than last time
         if covered(bars, bar.monitor) { bar.win.close() } else { bars.push(move bar) }
     }
@@ -139,7 +140,24 @@ fn volume_command(by: i64) -> Vec<str> {
     ["wpctl", "set-volume", "-l", "1", "@DEFAULT_AUDIO_SINK@", step]
 }
 
-fn run(socket: std.os.Fd) -> u8 needs { ui.WindowHost, ui.WaylandHost, std.sys.Host } {
+/// A program that ends with the bar, however that ends.
+fn helper(words: Vec<str>) -> Vec<str> {
+    let out: Vec<str> = ["setpriv", "--pdeathsig", "TERM"]
+    for w in words { out.push(w.clone()) }
+    out
+}
+
+/// Hyprland's events. `.None` if it does not run.
+fn listen() -> Option<std.os.Fd> needs { std.sys.Env, std.sys.Unix, std.sys.Net } {
+    let .Some(path) = socket_path(".socket2.sock") else { return .None }
+    let socket = std.sys.Unix.connect(path) catch { std.sys.IoError { .. } => return .None }
+    std.sys.Net.set_nonblocking(socket, true) catch { std.sys.IoError { .. } => { std.sys.Net.close_quiet(move socket); return .None } }
+    .Some(move socket)
+}
+
+fn run(move first: std.os.Fd) -> u8 needs { ui.WindowHost, ui.WaylandHost, std.sys.Host } {
+    let socket = move first
+    defer { std.sys.Net.close_quiet(move socket) }
     let w = World { monitors: [], look: Look.fallback(), status: Status {}, clock: "", serial: 0, pid: std.sys.Process.pid().to_i64(), tries: 0 }
     let colors = home(".local/state/rice/colors.json")
     w.look = next_look(w.look, small(colors))
@@ -149,9 +167,9 @@ fn run(socket: std.os.Fd) -> u8 needs { ui.WindowHost, ui.WaylandHost, std.sys.H
 
     let tools = Tools.new(Commands.system())
     defer { tools.close() }
-    let sound = Watcher.new(["pactl", "subscribe"])
+    let sound = Watcher.new(helper(["pactl", "subscribe"]))
     defer { sound.close() }
-    let net = Watcher.new(["nmcli", "monitor"])
+    let net = Watcher.new(helper(["nmcli", "monitor"]))
     defer { net.close() }
     tools.ask(.Sound)
     tools.ask(.Net)
@@ -169,7 +187,16 @@ fn run(socket: std.os.Fd) -> u8 needs { ui.WindowHost, ui.WaylandHost, std.sys.H
     let seconds: u64 = 0
     loop {
         // Hyprland: everything that came at once is one change
-        let .Some(lines) = heard(socket, mut buffer) else { close_all(mut bars); return 0 }
+        let .Some(lines) = heard(socket, mut buffer) else {
+            // it drops who falls too far behind; if it ended, nobody answers any more
+            let .Some(next) = listen() else { close_all(mut bars); return 0 }
+            std.sys.Net.close_quiet(std.mem.replace(mut socket, move next))
+            buffer.clear()
+            woken = ""
+            w.refresh()
+            std.sys.Clock.sleep(std.time.millis(100))
+            continue
+        }
         let refresh = false
         for l in lines { if !(parse_event(l) is .Ignore) { refresh = true } }
         if refresh { w.refresh() }
@@ -184,7 +211,7 @@ fn run(socket: std.os.Fd) -> u8 needs { ui.WindowHost, ui.WaylandHost, std.sys.H
             seconds += 1
             w.clock_now()
             w.look = next_look(w.look, small(colors))
-            if seconds % 30 == 0 { 
+            if seconds % 30 == 0 {
                 // sound and network too, in case a change was missed or an answer took too long
                 w.status.battery = read_battery(POWER)
                 tools.ask(.Sound)
@@ -234,14 +261,11 @@ fn say(text: str) needs { std.sys.Stdio } { std.sys.Stdio.eprintln("rice-shell: 
 fn start_shell() -> u8 needs { ui.WindowHost, ui.WaylandHost, std.sys.Host } {
     let .Some(dir) = std.sys.Env.var("XDG_RUNTIME_DIR") else { say("XDG_RUNTIME_DIR is not set"); return 2 }
     if std.sys.Env.var("WAYLAND_DISPLAY") is .None { say("no Wayland display"); return 2 }
-    let .Some(path) = socket_path(".socket2.sock") else { say("Hyprland is not running"); return 2 }
     let got = std.sys.Fs.try_lock_path("$dir/rice-shell") catch { std.sys.IoError { .. } => { say("cannot write to $dir"); return 2 } }
     let .Some(lock) = move got else { say("already running"); return 3 }
     defer { lock.release() }
-    let socket = std.sys.Unix.connect(path) catch { std.sys.IoError { .. } => { say("Hyprland does not answer"); return 2 } }
-    defer { std.sys.Net.close(move socket) catch { std.sys.IoError { .. } => () } }
-    std.sys.Net.set_nonblocking(socket, true) catch { std.sys.IoError { .. } => return 2 }
-    run(socket)
+    let .Some(socket) = listen() else { say("Hyprland does not answer"); return 2 }
+    run(move socket)
 }
 
 pub fn main() -> u8 {
