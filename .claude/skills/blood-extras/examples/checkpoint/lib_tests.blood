@@ -1,0 +1,79 @@
+namespace checkpoint
+
+priv fn seed(path: str) -> Snapshot needs { std.sys.Fs } fails { std.sys.IoError } {
+    let snapshot = Snapshot { revision: 4, offset: 10 }
+    std.sys.write_text(path, std.json.encode(snapshot))?
+    snapshot
+}
+
+test "a stale import cannot replace a newer checkpoint" {
+    provide { std.sys.MemFs } {
+        let path = "/resume.json"
+        let old = seed(path)?
+        let saved = advance(path, old, 20)?
+        assert saved == Snapshot { revision: 5, offset: 20 }
+        let rejected = try {
+            let _ = advance(path, old, 30)?
+            false
+        } catch {
+            Rejected.Stale => true,
+            _ => ?,
+        }
+        assert rejected
+        assert load(path)? == saved
+    }
+}
+
+test "invalid data stays available for recovery" {
+    provide { std.sys.MemFs } {
+        let path = "/resume.json"
+        std.sys.write_text(path, "{")?
+        let rejected = try {
+            let _ = advance(path, Snapshot { revision: 1, offset: 0 }, 40)?
+            false
+        } catch {
+            std.json.Bad { .. } => true,
+            _ => ?,
+        }
+        assert rejected
+        assert std.sys.Fs.read_text(path)? == "{"
+    }
+}
+
+test "offset regression and revision overflow are rejected before writing" {
+    provide { std.sys.MemFs } {
+        let path = "/resume.json"
+        let old = seed(path)?
+        let backwards = try {
+            let _ = advance(path, old, 9)?
+            false
+        } catch {
+            Rejected.Backwards => true,
+            _ => ?,
+        }
+        assert backwards
+        assert load(path)? == old
+        let last = Snapshot { revision: std.u64.MAX, offset: 10 }
+        std.sys.write_text(path, std.json.encode(last))?
+        let exhausted = try {
+            let _ = advance(path, last, 11)?
+            false
+        } catch {
+            Rejected.Exhausted => true,
+            _ => ?,
+        }
+        assert exhausted
+        assert load(path)? == last
+    }
+}
+
+test "the host reopens the replaced file with spaces in the path" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let dir = std.r#test.TempDir.with_prefix("checkpoint")?
+        defer dir.close_quiet()
+        let path = dir.join("resume state.json")?
+        let old = seed(path)?
+        let _ = advance(path, old, 77)?
+        assert load(path)? == Snapshot { revision: 5, offset: 77 }
+    }
+}

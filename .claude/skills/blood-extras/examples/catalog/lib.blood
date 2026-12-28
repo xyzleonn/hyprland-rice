@@ -1,0 +1,45 @@
+/// Create an item once per SKU. The caller supplies a store and a framed body.
+namespace catalog
+
+@derive(Copy, std.Json)
+@std.Json(deny_unknown_fields)
+pub struct Item { pub sku: u32, pub cents: u32 }
+
+@derive(Copy)
+pub enum Outcome { Created, Replay, Conflict }
+
+@derive(Copy)
+pub enum StoreError { Unavailable }
+
+pub service Store {
+    fn insert_once(item: Item) -> Outcome fails { StoreError }
+}
+
+pub struct Response { pub status: u16, pub body: str }
+
+@derive(std.Json)
+priv struct Problem { error: str }
+
+priv fn problem(status: u16, move error: str) -> Response {
+    Response { status, body: std.json.encode(Problem { error }) }
+}
+
+pub fn handle(method: str, path: str, body: [u8]) -> Response needs { Store } {
+    if path != "/items" { return problem(404, "not_found") }
+    if method != "POST" { return problem(405, "method_not_allowed") }
+    if body.len() > 256 { return problem(413, "too_large") }
+    try {
+        let item = std.json.decode_bytes<Item>(body)?
+        if item.sku == 0 || item.cents == 0 || item.cents > 1_000_000 {
+            return problem(422, "invalid_item")
+        }
+        match Store.insert_once(item)? {
+            .Created => Response { status: 201, body: std.json.encode(item) },
+            .Replay => Response { status: 200, body: std.json.encode(item) },
+            .Conflict => problem(409, "sku_taken"),
+        }
+    } catch {
+        std.json.Bad { .. } => problem(400, "bad_json"),
+        StoreError.Unavailable => problem(503, "store_unavailable"),
+    }
+}

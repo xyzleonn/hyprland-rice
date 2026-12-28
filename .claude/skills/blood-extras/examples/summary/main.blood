@@ -1,0 +1,47 @@
+/// Summarize one JSON array from stdin. Failed checks count toward the report.
+namespace summary
+
+@derive(Copy, std.Json)
+priv struct Check { ok: bool }
+
+@derive(Copy, std.Json)
+priv struct Summary { total: u64, failed: u64 }
+
+priv fn summarize(checks: [Check]) -> Summary {
+    let failed: u64 = 0
+    for check in checks {
+        if !check.ok { failed += 1 }
+    }
+    Summary { total: checks.len(), failed }
+}
+
+priv fn run(limit: u64) -> u8 needs { std.sys.Stdio } {
+    try {
+        let bytes = std.sys.Stdio.read_all_bytes(limit)?
+        let checks = std.json.decode<Vec<Check>>(bytes.to_str()?)?
+        let result = std.json.encode(summarize(checks))
+        std.sys.Stdio.write_out("$result\n")?
+        0
+    } catch {
+        std.sys.IoError { kind: .Invalid, path: "<stdin>" } => {
+            std.sys.Stdio.eprintln("input exceeds $limit bytes")
+            2
+        },
+        std.sys.IoError { kind, .. } => {
+            std.sys.Stdio.eprintln("I/O failure (${kind.message()})")
+            1
+        },
+        std.Malformed { .. } => {
+            std.sys.Stdio.eprintln("expected UTF-8")
+            2
+        },
+        std.json.Bad { at, .. } => {
+            std.sys.Stdio.eprintln("invalid check data at byte $at")
+            2
+        },
+    }
+}
+
+pub fn main() -> u8 needs { std.sys.Stdio } {
+    run(1_048_576)
+}

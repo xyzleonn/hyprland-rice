@@ -1,0 +1,57 @@
+/// One item per model. The host executes each returned archive request once.
+namespace review_model
+
+@derive(Copy, Eq)
+pub enum Phase { Ready, Prompt, Saving, Failed, Done }
+
+@derive(Copy, Eq)
+pub struct Model {
+    pub phase: Phase = .Ready
+    pub ticket: u64 = 0
+}
+
+@derive(Copy)
+pub enum Event { Ask, Confirm(u64), Cancel(u64), Saved(u64), Failed(u64) }
+
+@derive(Copy, Eq)
+pub struct Step {
+    pub model: Model
+    pub archive: Option<u64> = .None
+}
+
+/// Allocate on open so even a cancelled prompt retires its ticket.
+pub fn update(m: Model, event: Event) -> Step {
+    let t = m.ticket
+    match event {
+        .Ask if (m.phase is .Ready | .Failed) && t < std.u64.MAX =>
+            Step { model: Model { phase: .Prompt, ticket: t + 1 } },
+        .Cancel(id) if m.phase is .Prompt && id == t =>
+            Step { model: Model { phase: .Ready, ..m } },
+        .Confirm(id) if m.phase is .Prompt && id == t =>
+            Step { model: Model { phase: .Saving, ..m }, archive: .Some(t) },
+        .Saved(id) if m.phase is .Saving && id == t =>
+            Step { model: Model { phase: .Done, ..m } },
+        .Failed(id) if m.phase is .Saving && id == t =>
+            Step { model: Model { phase: .Failed, ..m } },
+        _ => Step { model: m },
+    }
+}
+
+@derive(Copy, Eq)
+pub enum Focus { Archive, Cancel, Status, List }
+
+@derive(Eq)
+pub struct View { pub text: str, pub focus: Focus }
+
+/// Apply focus on entry to a phase. Repainting must not steal focus.
+pub fn render(m: Model) -> View {
+    match m.phase {
+        .Ready | .Failed if m.ticket == std.u64.MAX =>
+            View { text: "Reopen this item to continue", focus: .List },
+        .Ready => View { text: "Archive", focus: .Archive },
+        .Prompt => View { text: "Archive this item?", focus: .Cancel },
+        .Saving => View { text: "Archiving...", focus: .Status },
+        .Failed => View { text: "Archive failed. Try again", focus: .Archive },
+        .Done => View { text: "Archived", focus: .List },
+    }
+}

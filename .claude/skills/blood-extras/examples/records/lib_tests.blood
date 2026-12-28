@@ -1,0 +1,18 @@
+namespace records
+
+test "zero or one record" {
+    assert count(b"") == 0
+    assert count(b"alpha") == 1
+    assert count(b"alpha\n") == 1
+    assert count(b"\r\n") == 1
+}
+
+test "mixed separators and empty records" {
+    assert count(b"a\r\nb\rc\n\n") == 4
+    assert count(b"\r\r\n\nend") == 4
+    assert count(b"\n\r") == 2
+}
+
+test "export takes bytes with explicit length" {
+    assert count_records([0, 255, 10, 0]) == 2
+}

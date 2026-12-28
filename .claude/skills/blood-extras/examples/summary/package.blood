@@ -1,0 +1,6 @@
+Package {
+    name: "summary"
+    toolchain: "0.0.23"
+    entry: "summary.main"
+    caps: [.Stdio]
+}

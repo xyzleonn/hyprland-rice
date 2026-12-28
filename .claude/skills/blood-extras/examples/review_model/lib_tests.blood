@@ -1,0 +1,57 @@
+namespace review_model
+
+test "cancel restores the trigger and retires the old dialog" {
+    let first = update(Model {}, .Ask).model
+    assert render(first).focus == Focus.Cancel
+    let back = update(first, .Cancel(first.ticket))
+    assert back.archive.is_none()
+    assert render(back.model).focus == Focus.Archive
+    let next = update(back.model, .Ask).model
+    assert next.ticket == first.ticket + 1
+    assert update(next, .Confirm(first.ticket)) == Step { model: next }
+}
+
+test "retry accepts only its own reply" {
+    let first = update(Model {}, .Ask).model
+    let saving = update(first, .Confirm(first.ticket))
+    assert saving.archive == Option.Some(first.ticket)
+    assert update(saving.model, .Confirm(first.ticket)) == Step { model: saving.model }
+    let failed = update(saving.model, .Failed(first.ticket)).model
+    assert render(failed).focus == Focus.Archive
+    let retry = update(failed, .Ask).model
+    let pending = update(retry, .Confirm(retry.ticket)).model
+    assert update(pending, .Saved(first.ticket)) == Step { model: pending }
+    let done = update(pending, .Saved(retry.ticket)).model
+    assert render(done).text == "Archived"
+    assert render(done).focus == Focus.List
+}
+
+test "ticket exhaustion never wraps" {
+    let last = Model { ticket: std.u64.MAX }
+    assert update(last, .Ask) == Step { model: last }
+    assert render(last).focus == Focus.List
+}
+
+test "all five phases against nine events at ticket two" {
+    let phases: Vec<Phase> = [.Ready, .Prompt, .Saving, .Failed, .Done]
+    let events: Vec<Event> = [
+        .Ask, .Confirm(1), .Confirm(2), .Cancel(1), .Cancel(2),
+        .Saved(1), .Saved(2), .Failed(1), .Failed(2),
+    ]
+    let cases: u64 = 0
+    for phase in phases {
+        for event in events {
+            let before = Model { phase, ticket: 2 }
+            let step = update(before, event)
+            let accepted = phase == Phase.Prompt && (event is .Confirm(2))
+            assert step.archive.is_some() == accepted
+            assert (step.model.phase == Phase.Done) ==
+                (phase == Phase.Done || (phase == Phase.Saving && (event is .Saved(2))))
+            if event is .Confirm(1) | .Cancel(1) | .Saved(1) | .Failed(1) {
+                assert step.model == before
+            }
+            cases += 1
+        }
+    }
+    assert cases == 45
+}

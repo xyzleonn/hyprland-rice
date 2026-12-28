@@ -1,0 +1,63 @@
+namespace summary
+
+test "summarizes a mixed batch" {
+    provide { std.sys.Stdio.Capture } {
+        std.sys.Stdio.Capture.feed_text(r#"[{"ok":true},{"ok":false}]"#)
+        assert main() == 0
+        let report = std.json.decode<Summary>(std.sys.Stdio.Capture.stdout_text()?)?
+        assert report.total == 2
+        assert report.failed == 1
+        assert std.sys.Stdio.Capture.stderr_text()? == ""
+    }
+}
+
+test "accepts exact limit including empty array" {
+    provide { std.sys.Stdio.Capture } {
+        std.sys.Stdio.Capture.feed_text("[]")
+        assert run(2) == 0
+        assert std.sys.Stdio.Capture.stdout_text()? == "{\"total\":0,\"failed\":0}\n"
+    }
+}
+
+test "rejects one extra byte before parsing" {
+    provide { std.sys.Stdio.Capture } {
+        std.sys.Stdio.Capture.feed_text("[] ")
+        assert run(2) == 2
+        assert std.sys.Stdio.Capture.stdout_text()? == ""
+        assert std.sys.Stdio.Capture.stderr_text()? == "input exceeds 2 bytes\n"
+    }
+}
+
+test "rejects invalid utf8" {
+    provide { std.sys.Stdio.Capture } {
+        std.sys.Stdio.Capture.feed([255])
+        assert main() == 2
+        assert std.sys.Stdio.Capture.stdout_text()? == ""
+        assert std.sys.Stdio.Capture.stderr_text()? == "expected UTF-8\n"
+    }
+}
+
+test "rejects invalid JSON or schema without printing the input" {
+    for input in ["", "[", "[{}]", "[] trailing", r#"[{"ok":"private"}]"#] {
+        provide { std.sys.Stdio.Capture } {
+            std.sys.Stdio.Capture.feed_text(input)
+            assert main() == 2
+            assert std.sys.Stdio.Capture.stdout_text()? == ""
+            let message = std.sys.Stdio.Capture.stderr_text()?
+            assert message.starts_with("invalid check data at byte ")
+            assert !message.contains("private")
+        }
+    }
+}
+
+test "appending a failure increments both counts" (seed: u64, mut tape: std.Tape) {
+    let checks: Vec<Check> = []
+    for _ in 0..tape.pick(32) {
+        checks.push(Check { ok: tape.pick(2) == 0 })
+    }
+    let before = summarize(checks)
+    checks.push(Check { ok: false })
+    let after = summarize(checks)
+    assert after.total == before.total + 1
+    assert after.failed == before.failed + 1
+}

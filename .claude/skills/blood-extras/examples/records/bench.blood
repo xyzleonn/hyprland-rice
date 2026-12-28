@@ -1,0 +1,14 @@
+namespace records
+
+/// Time record counting independently of file reads and host calls.
+pub fn bench_records(mut b: std.perf.Bencher) -> u64 {
+    let data = std.bytes.Bytes.with_capacity(8192)
+    for _ in 0..512 {
+        data.push_str("alpha\r\nb\rc\nend\n")
+    }
+    let result: u64 = 0
+    while b.step() {
+        result = result.wrapping_add(count(data.view_of()).black_box())
+    }
+    result
+}

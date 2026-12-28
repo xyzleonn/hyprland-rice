@@ -1,0 +1,22 @@
+namespace records
+
+/// Count LF, CRLF or CR terminated records, plus an unterminated final record.
+/// Empty input is zero. Embedded NULs and non-UTF-8 bytes are ordinary data.
+pub fn count(data: [u8]) -> u64 {
+    let total: u64 = 0
+    let previous_cr = false
+    let pending = false
+    for byte in data {
+        if byte == '\r' || (byte == '\n' && !previous_cr) {
+            total += 1
+        }
+        previous_cr = byte == '\r'
+        pending = !previous_cr && byte != '\n'
+    }
+    if pending { total + 1 } else { total }
+}
+
+@export("count_records")
+pub fn count_records(data: [u8]) -> u64 {
+    count(data)
+}

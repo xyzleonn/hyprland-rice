@@ -1,0 +1,88 @@
+namespace catalog
+
+priv service Inspect {
+    fn count() -> u64
+}
+
+// One lock covers the check and the insert. Each provide starts empty.
+priv layer Memory: Store, Inspect {
+    let rows: std.sync.Shared<std.sync.Mutex<Vec<Item>>> = std.sync.Shared.new_mutex<Vec<Item>>([])
+    fn insert_once(item: Item) -> Outcome {
+        rows.with_mutex { mut items =>
+            for old in items {
+                if old.sku == item.sku {
+                    return if old.cents == item.cents { Outcome.Replay } else { Outcome.Conflict }
+                }
+            }
+            items.push(item)
+            Outcome.Created
+        }
+    }
+    fn count() -> u64 {
+        rows.with_mutex { mut items => items.len() }
+    }
+}
+
+priv layer Offline: Store {
+    fn insert_once(item: Item) -> Outcome fails { StoreError } {
+        fail .Unavailable
+    }
+}
+
+priv fn post(body: str) -> Response needs { Store } {
+    handle("POST", "/items", std.bytes.of_str(body))
+}
+
+test "retries preserve the original price and create exactly one row" {
+    provide { Memory } {
+        let body = r#"{"sku":7,"cents":125}"#
+        let first = post(body)
+        assert first.status == 201
+        assert first.body == body
+        assert post(r#"{"cents":126,"sku":7}"#).status == 409
+        let retry = post(r#"{"cents":125, "sku":7}"#)
+        assert retry.status == 200
+        assert retry.body == body
+        assert Inspect.count() == 1
+        assert post(r#"{"sku":8,"cents":125}"#).status == 201
+        assert Inspect.count() == 2
+    }
+}
+
+test "invalid JSON, types, fields and prices leave the store empty" {
+    provide { Memory } {
+        for body in ["{", "{}", r#"{"sku":1,"cents":"5"}"#,
+            r#"{"sku":1,"cents":5,"unknown":true}"#,
+            r#"{"sku":1,"cents":5,"cents":6}"#,
+            r#"{"sku":1,"cents":5}x"#] {
+            let reply = post(body)
+            assert reply.status == 400
+            assert reply.body == r#"{"error":"bad_json"}"#
+        }
+        assert handle("POST", "/items", [255]).status == 400
+        assert post(r#"{"sku":0,"cents":5}"#).status == 422
+        assert post(r#"{"sku":1,"cents":0}"#).status == 422
+        assert post(r#"{"sku":1,"cents":1000001}"#).status == 422
+        assert Inspect.count() == 0
+    }
+}
+
+test "routing and byte limit are enforced before storage" {
+    provide { Memory } {
+        let body = r#"{"sku":1,"cents":1000000}"#
+        assert handle("POST", "/other", std.bytes.of_str(body)).status == 404
+        assert handle("GET", "/items", std.bytes.of_str(body)).status == 405
+        while body.len() < 256 { body.push(" ") }
+        assert post("$body ").status == 413
+        assert Inspect.count() == 0
+        assert post(body).status == 201
+    }
+}
+
+test "storage outage returns a stable error without input or driver details" {
+    provide { Offline } {
+        let reply = post(r#"{"sku":7,"cents":125}"#)
+        assert reply.status == 503
+        assert reply.body == r#"{"error":"store_unavailable"}"#
+    }
+}
