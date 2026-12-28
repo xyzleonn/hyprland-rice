@@ -118,3 +118,10 @@ test "the clock" {
     let early = std.time.DateTime { date: day, time: std.time.TimeOfDay { hour: 9, minute: 3, second: 0, nano: 0 } }
     assert clock_text(early) == "Mon 28 Dec  09:03"
 }
+
+// Blood's UI library measures a font with `tabular_digits` or `letter_spacing` in its default
+// face, so text is laid out too narrow and gets cut off with "…".
+test "text is measured in the face it is drawn in" {
+    let f = text_font()
+    assert !f.tabular_digits && f.letter_spacing == 0.0
+}

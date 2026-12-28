@@ -25,7 +25,7 @@ pub enum Msg {
 
 pub fn clock_text(t: std.time.DateTime) -> str { std.time.format_civil(t, "%a %d %b  %H:%M") }
 
-fn text_font() -> ui.Font { ui.Font { size_pt: 13.0, face: TEXT_FACE, explicit_face: true, tabular_digits: true } }
+fn text_font() -> ui.Font { ui.Font { size_pt: 13.0, face: TEXT_FACE, explicit_face: true } }
 fn icon_font() -> ui.Font { ui.Font { size_pt: 15.0, face: ICON_FACE, explicit_face: true } }
 
 fn sound_icon(s: Sound) -> str {
