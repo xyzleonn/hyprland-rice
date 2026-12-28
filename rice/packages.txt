@@ -68,3 +68,13 @@ mangohud
 lib32-mangohud
 # GitHub heatmap in the dashboard, sign in with: gh auth login
 github-cli
+# Building the shell, see shell/build
+clang
+wayland
+libxcb
+libxkbcommon
+freetype2
+harfbuzz
+fontconfig
+vulkan-icd-loader
+unzip

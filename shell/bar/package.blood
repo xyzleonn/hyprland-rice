@@ -1,0 +1,6 @@
+/// The desktop shell: for now the bar on every monitor.
+Package {
+    name: "bar"
+    entry: "bar.main"
+    deps: [Dep { name: "ui", allow_ffi: true }]
+}

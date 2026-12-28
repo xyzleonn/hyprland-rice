@@ -1,0 +1,67 @@
+#!/usr/bin/env bash
+# Builds the desktop shell and installs it to ~/.local/bin/rice-shell.
+# Gets Blood and wgpu-native first if they are missing. --no-install: only build, to shell/out.
+set -euo pipefail
+cd "$(dirname "$(readlink -f "$0")")"
+
+blood_version=0.0.23
+blood_sum=22bc7b4896607dfc0d69dab91db54416b94367b81646e77d12054f682866ec9a
+wgpu_version=v29.0.0.0
+wgpu_sum=cf614af80f23c6364a13f6569e7ae4ca7367ebf6062e3d3d6e80e205264636b4
+
+install=1
+case "${1:-}" in "") ;; --no-install) install=0 ;; *) echo "usage: build [--no-install]" >&2; exit 2 ;; esac
+stop() { echo "shell/build: $*" >&2; exit 1; }
+[[ $(uname -sm) == "Linux x86_64" ]] || stop "only for Linux on x86-64"
+
+# Next to its target, so that the last step is a plain rename.
+blood_home=$HOME/.local/blood
+mkdir -p "$HOME/.local" out
+tmp=$(mktemp -d "$HOME/.local/rice-build.XXXXXX")
+trap 'chmod -R u+w -- "$tmp" && rm -rf -- "$tmp"' EXIT
+
+fetch() { # fetch URL FILE SHA256
+    curl -fsSL --retry 3 -o "$2" "$1" || stop "could not download $1"
+    echo "$3  $2" | sha256sum -c --quiet - || stop "the checksum of $1 is wrong, nothing was installed"
+}
+
+have=$("$blood_home/blood" --version 2>/dev/null || true)
+if [[ $have != *"$blood_version"* ]]; then
+    [[ ! -e $blood_home ]] || stop "$blood_home holds another version ($have), move it away first"
+    echo "Getting Blood $blood_version"
+    fetch "https://github.com/anomalyco/blood/releases/download/v$blood_version/blood-$blood_version-linux-x86_64.tar.gz" "$tmp/blood.tar.gz" "$blood_sum"
+    mkdir "$tmp/blood"
+    tar -xzf "$tmp/blood.tar.gz" -C "$tmp/blood"
+    mv -- "$tmp/blood" "$blood_home"
+fi
+
+wgpu_meta=/usr/local/share/rice/wgpu-native
+if [[ $(cat "$wgpu_meta" 2>/dev/null) != "$wgpu_version" || ! -e /usr/local/lib/libwgpu_native.so || ! -e /usr/local/include/webgpu/wgpu.h ]]; then
+    echo "Getting wgpu-native $wgpu_version (needs sudo, goes to /usr/local)"
+    fetch "https://github.com/gfx-rs/wgpu-native/releases/download/$wgpu_version/wgpu-linux-x86_64-release.zip" "$tmp/wgpu.zip" "$wgpu_sum"
+    unzip -q "$tmp/wgpu.zip" -d "$tmp/wgpu"
+    echo "$wgpu_version" > "$tmp/version"
+    sudo install -Dm644 -t /usr/local/include/webgpu "$tmp"/wgpu/include/webgpu/*.h
+    sudo install -Dm755 -t /usr/local/lib "$tmp/wgpu/lib/libwgpu_native.so"
+    sudo install -Dm644 "$tmp/version" "$wgpu_meta"
+fi
+
+# The newest Clang from version 19 on
+cc="" best=18
+while read -r c; do
+    v=$("$c" -dumpversion 2>/dev/null) || continue
+    v=${v%%.*}
+    if [[ $v =~ ^[0-9]+$ ]] && ((v > best)); then best=$v cc=$c; fi
+done < <(compgen -c | grep -xE 'clang(-[0-9]+)?' | sort -u)
+[[ -n $cc ]] || stop "Clang 19 or newer is missing"
+
+BLOOD_CC=$(command -v "$cc") "$blood_home/blood" build bar.main -o "$tmp/rice-shell"
+"$tmp/rice-shell" --version > /dev/null || stop "the new program does not start"
+install -m755 "$tmp/rice-shell" out/.new && mv -f out/.new out/rice-shell
+if ((install)); then
+    mkdir -p "$HOME/.local/bin"
+    # a rename also works while the old one runs
+    install -m755 out/rice-shell "$HOME/.local/bin/.rice-shell.new"
+    mv -f "$HOME/.local/bin/.rice-shell.new" "$HOME/.local/bin/rice-shell"
+    echo "Installed ~/.local/bin/rice-shell. Super + Shift + R starts it."
+fi
