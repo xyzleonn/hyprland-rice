@@ -86,6 +86,13 @@ fn blank(pixels: Vec<u8>) -> bool {
     true
 }
 
+/// The pixels of a picture of at most `most` points, fitted into an icon.
+fn decode_picture(raw: [u8], most: u64) -> Option<Vec<u8>> {
+    let p = image.decode(raw, image.Caps { max_pixels: most }) catch { _ => return .None }
+    let out = fit(p.pixels, p.w.to_u64(), p.h.to_u64())
+    if blank(out) { .None } else { .Some(out) }
+}
+
 /// The pixels of a PNG or SVG file, `ICON_SIDE` wide and high. `.None` if it is broken or empty.
 pub fn decode_icon(raw: [u8]) -> Option<Vec<u8>> {
     let png = raw.len() > 8 && raw[0] == 0x89 && raw[1] == 'P'
@@ -120,6 +127,7 @@ pub linear struct Icons {
     jobs: Vec<IconJob>
     pixels: Map<str, Vec<u8>>    // none for what cannot be shown
     ids: Map<str, ui.ImageId>    // in the window that is open
+    direct: bool                 // the name goes to the program as it is
 }
 
 const ICON_JOBS: u64 = 4
@@ -127,7 +135,19 @@ const ICON_KEPT: u64 = 200
 const ICON_PATIENCE: u64 = 2_000_000_000
 
 pub fn Icons.new(move program: Vec<str>, move dirs: Vec<str>) -> Icons {
-    Icons { program: program, dirs: dirs, waiting: [], jobs: Vec.new_linear(), pixels: Map.new(), ids: Map.new() }
+    Icons { program: program, dirs: dirs, waiting: [], jobs: Vec.new_linear(), pixels: Map.new(), ids: Map.new(), direct: false }
+}
+
+/// Pictures of the clipboard history: the names are the numbers of the entries.
+pub fn Icons.of_clips(move program: Vec<str>) -> Icons {
+    let i = Icons.new(program, [])
+    i.direct = true
+    i
+}
+
+pub fn Icons.forget_pixels(mut i: Icons) needs { std.sys.Process } {
+    i.forget_window()
+    i.pixels = Map.new()
 }
 
 pub fn Icons.get(i: Icons, name: str) -> ui.ImageId { i.ids.lookup(name) ?? ui.ImageId.none() }
@@ -141,7 +161,8 @@ pub fn Icons.want(mut i: Icons, name: str) {
 
 fn Icons.begin(mut i: Icons, name: str) needs { std.sys.Process, std.sys.Clock, std.sys.Fs } {
     let words = i.program.clone()
-    let .Some(path) = find_icon(name, i.dirs) else { i.pixels.insert(name.clone(), []); return }
+    let found: Option<str> = if i.direct { .Some(name.clone()) } else { find_icon(name, i.dirs) }
+    let .Some(path) = found else { i.pixels.insert(name.clone(), []); return }
     words.push(path)
     let child = start(words) catch { std.sys.IoError { .. } => { i.pixels.insert(name.clone(), []); return } }
     i.jobs.push_linear(IconJob { name: name.clone(), child: child, since: std.sys.Clock.now(), got: std.bytes.Bytes.new() })

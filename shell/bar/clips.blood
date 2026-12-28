@@ -1,0 +1,219 @@
+/// The clipboard history: what `cliphist` holds, and what a key does. No windows and no processes in here.
+namespace bar
+
+const CLIPS_MOST: u64 = 300
+const CLIP_TEXT: u64 = 200
+/// How long "Really clear everything?" waits for the second press.
+const CLIP_ARMED: u64 = 4_000_000_000
+
+/// One entry. `hint` says what a picture is, `mime` is its type.
+@derive(Eq)
+pub struct Clip { id: str, text: str, picture: bool, hint: str, mime: str }
+
+@derive(Eq)
+pub enum ClipDeed {
+    Copy { id: str, mime: str }
+    Delete { id: str }
+    Wipe
+}
+
+@derive(Eq)
+pub enum ClipKey {
+    Begin
+    Typed { text: str }
+    Up
+    Down
+    PageUp
+    PageDown
+    Enter
+    Delete
+    Wipe
+    Escape
+    Pick { at: u64 }
+    Wheel { by: f32 }
+    Nothing
+}
+
+/// `cliphist` names an entry by a number. Nothing else goes near its input.
+pub fn is_id(s: str) -> bool {
+    if s.is_empty() || s.len() > 18 { return false }
+    for i in 0..s.len() { if !std.text.is_ascii_digit(s.byte(i)) { return false } }
+    true
+}
+
+/// What a picture is: `[[ binary data 3 KiB png 300x200 ]]`, or in older versions `binary data image/png`.
+fn picture_of(text: str) -> Option<(str, str)> {
+    if text.starts_with("binary data image/") {
+        let mime = text[12..text.len()].trim().clone()
+        return .Some((mime.clone(), mime))
+    }
+    if !text.starts_with("[[ binary data ") || !text.ends_with(" ]]") || text.len() < 19 { return .None }
+    let what = text[15..text.len() - 3].clone()
+    let words = what.split(" ")
+    for w in words {
+        for kind in ["png", "jpeg", "jpg", "gif", "bmp", "webp"] {
+            if w == kind { return .Some((what.clone(), "image/${if kind == "jpg" { "jpeg" } else { kind }}")) }
+        }
+    }
+    .None
+}
+
+fn clip_of(line: str, binary: bool) -> Option<Clip> {
+    let tab = line.find("\t") catch { NotFound { .. } => return .None }
+    let id = line[0..tab].clone()
+    if !is_id(id) { return .None }
+    let text = line[tab + 1..line.len()].clone()
+    if picture_of(text) is .Some(p) {
+        let (hint, mime) = p
+        return .Some(Clip { id: id, text: "Picture", picture: true, hint: hint.clone(), mime: mime.clone() })
+    }
+    if binary { return .Some(Clip { id: id, text: "Binary data", picture: false, hint: "", mime: "" }) }
+    .Some(Clip { id: id, text: short(text, CLIP_TEXT), picture: false, hint: "", mime: "" })
+}
+
+/// `cliphist list`: a number, a tab and the start of the entry on every line. Newest first.
+pub fn read_clips(raw: [u8]) -> Vec<Clip> {
+    let out: Vec<Clip> = []
+    let from: u64 = 0
+    for i in 0..raw.len() + 1 {
+        if i < raw.len() && raw[i] != '\n' { continue }
+        if i > from && out.len() < CLIPS_MOST {
+            // a very long line is cut before it is looked at
+            let line = raw[from..std.num.min(i, from + 4 * CLIP_TEXT + 64)]
+            let whole: Option<str> = try std.text.from_utf8_slice(line)
+            if clip_of(lossy(line), whole is .None && line.len() == i - from) is .Some(c) { out.push(c.clone()) }
+        }
+        from = i + 1
+    }
+    out
+}
+
+pub struct Clips {
+    look: Look
+    all: Vec<Clip>
+    loaded: bool
+    q: str
+    list: Vec<Clip>
+    chosen: u64
+    top: u64
+    height: f32
+    rolled: f32
+    armed: bool
+    armed_at: u64
+    now: u64
+    todo: Vec<ClipDeed>
+    closing: bool
+    icons: Map<str, ui.ImageId>
+}
+
+pub fn Clips.new(look: Look) -> Clips {
+    Clips {
+        look: look, all: [], loaded: false, q: "", list: [], chosen: 0, top: 0, height: 1080.0, rolled: 0.0
+        armed: false, armed_at: 0, now: 0, todo: [], closing: false, icons: Map.new()
+    }
+}
+
+fn Clips.filter(mut c: Clips) {
+    let words: Vec<str> = []
+    for w in std.text.lower(c.q.trim().clone()).split(" ") { if !w.is_empty() { words.push(w.clone()) } }
+    let out: Vec<Clip> = []
+    for e in c.all {
+        let low = std.text.lower("${e.text} ${e.hint}")
+        let fits = for w in words { if !low.contains(w) { break false } } else { true }
+        if fits { out.push(e.clone()) }
+    }
+    c.list = out
+    if c.chosen >= c.list.len() { c.chosen = if c.list.is_empty() { 0 } else { c.list.len() - 1 } }
+    c.keep_in_view()
+}
+
+pub fn Clips.take(mut c: Clips, all: Vec<Clip>) {
+    c.all = all.clone()
+    c.loaded = true
+    c.filter()
+}
+
+pub fn Clips.above(c: Clips) -> f32 { if c.height < 700.0 { c.height / 12.0 } else { c.height / 5.0 } }
+
+/// How many rows are in view: the field and the button below leave this much.
+pub fn Clips.shown(c: Clips) -> u64 {
+    let room = c.height - c.above() - 48.0 - 2.0 * 8.0 - 1.0 - 36.0 - 12.0
+    let n: u64 = 1
+    while n < 8 && (n + 1).to_f32() * 44.0 <= room { n += 1 }
+    n
+}
+
+pub fn Clips.set_height(mut c: Clips, height: f32) -> bool {
+    if height == c.height || height <= 0.0 { return false }
+    c.height = height
+    c.keep_in_view()
+    true
+}
+
+fn Clips.keep_in_view(mut c: Clips) {
+    let shown = c.shown()
+    if c.chosen < c.top { c.top = c.chosen }
+    if c.chosen >= c.top + shown { c.top = c.chosen + 1 - shown }
+    if c.list.len() <= shown { c.top = 0 } else if c.top > c.list.len() - shown { c.top = c.list.len() - shown }
+}
+
+pub fn Clips.empty_text(c: Clips) -> str {
+    if !c.loaded { return "Loading…" }
+    if c.all.is_empty() { "Nothing copied yet." } else { "Nothing found." }
+}
+
+fn Clips.choose(mut c: Clips, at: u64) {
+    c.chosen = at
+    c.keep_in_view()
+}
+
+fn Clips.enter(mut c: Clips) {
+    if c.chosen >= c.list.len() { return }
+    let e = c.list[c.chosen].clone()
+    c.todo.push(.Copy { id: e.id.clone(), mime: e.mime.clone() })
+    c.closing = true
+}
+
+fn Clips.remove(mut c: Clips) {
+    if c.chosen >= c.list.len() { return }
+    let id = c.list[c.chosen].id.clone()
+    c.todo.push(.Delete { id: id.clone() })
+    let kept: Vec<Clip> = []
+    for e in c.all { if e.id != id { kept.push(e.clone()) } }
+    c.all = kept
+    c.filter()
+}
+
+pub fn Clips.press(mut c: Clips, key: ClipKey) {
+    let n = c.list.len()
+    let shown = c.shown()
+    if !(key is .Wipe) && !(key is .Begin) && !(key is .Nothing) && !(key is .Wheel { .. }) { c.armed = false }
+    match key {
+        .Typed { text } => { if text != c.q { c.q = text.clone(); c.chosen = 0; c.top = 0; c.filter() } }
+        .Up => { if n > 0 { c.choose(if c.chosen == 0 { n - 1 } else { c.chosen - 1 }) } }
+        .Down => { if n > 0 { c.choose(if c.chosen + 1 >= n { 0 } else { c.chosen + 1 }) } }
+        .PageUp => { if n > 0 { c.choose(if c.chosen < shown { 0 } else { c.chosen - shown }) } }
+        .PageDown => { if n > 0 { c.choose(std.num.min(c.chosen + shown, n - 1)) } }
+        .Enter => c.enter()
+        .Delete => c.remove()
+        .Wipe => {
+            if c.all.is_empty() { return }
+            if !c.armed || c.now - c.armed_at > CLIP_ARMED { c.armed = true; c.armed_at = c.now; return }
+            c.armed = false
+            c.all = []
+            c.filter()
+            c.todo.push(.Wipe)
+        }
+        .Escape => c.closing = true
+        .Pick { at } => { if at < n { c.choose(at); c.enter() } }
+        .Wheel { by } => {
+            c.rolled += by
+            while c.rolled >= 44.0 { c.rolled -= 44.0; if c.top + shown < n { c.top += 1 } }
+            while c.rolled <= -44.0 { c.rolled += 44.0; if c.top > 0 { c.top -= 1 } }
+            if c.chosen < c.top { c.chosen = c.top }
+            if c.chosen >= c.top + shown { c.chosen = c.top + shown - 1 }
+        }
+        .Begin => ()
+        .Nothing => ()
+    }
+}

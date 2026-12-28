@@ -175,7 +175,7 @@ fn run(move first: std.os.Fd, mut control: Control) -> u8 needs { ui.WindowHost,
     tools.ask(.Net)
     tools.ask(.Bluetooth)
 
-    let panel = Panel.new(["/proc/self/exe", "icon"], ["/proc/self/exe", "calc"])
+    let panel = Panel.new(["/proc/self/exe", "icon"], ["/proc/self/exe", "calc"], ["/proc/self/exe", "clip"])
     defer { panel.close() }
 
     let bars: Vec<Bar> = []
@@ -302,6 +302,7 @@ pub fn main() -> u8 {
         }
         if args.len() == 2 && args[0] == "calc" { return calc.run(args[1]) }
         if args.len() == 2 && args[0] == "icon" { return print_icon(args[1]) }
+        if args.len() == 2 && args[0] == "clip" { return print_clip(args[1]) }
         if parse_ask(std.text.join(args, " ")) is .Some(_) {
             let .Some(dir) = std.sys.Env.var("XDG_RUNTIME_DIR") else { return 1 }
             return tell(control_path(dir), args)

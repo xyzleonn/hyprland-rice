@@ -1,0 +1,174 @@
+/// The programs behind the clipboard history, and its window.
+namespace bar
+
+/// Fixed texts. The entry's number and type are arguments, never part of the text.
+/// An entry that is gone by now leaves the clipboard as it is.
+const COPY_CLIP: str = "d=$$(mktemp -p \"$${XDG_RUNTIME_DIR:-/tmp}\") || exit 1; printf '%s\\t' \"$$1\" | cliphist decode > \"$$d\" && [ -s \"$$d\" ] && wl-copy $${2:+--type \"$$2\"} < \"$$d\"; rm -f \"$$d\""
+const DELETE_CLIP: str = "printf '%s\\t' \"$$1\" | cliphist delete"
+
+const CLIP_PATIENCE: u64 = 5_000_000_000
+const CLIP_LIST_MAX: u64 = 2_000_000
+const CLIP_PICTURE_MAX: u64 = 60_000_000
+const CLIP_PIXELS: u64 = 40_000_000
+
+linear struct Listing { child: std.sys.IoChild, since: u64, got: std.bytes.Bytes }
+
+linear struct Removing { child: std.sys.IoChild, since: u64 }
+
+pub linear struct ClipsRun {
+    open: Option<Sheet<Clips, ClipKey>>
+    list: Option<Listing>
+    stale: bool                   // read the list again once nothing is being removed
+    removing: Vec<Removing>
+    thumbs: Icons
+}
+
+/// `pictures` is this program's own command that prints the pixels of an entry.
+pub fn ClipsRun.new(move pictures: Vec<str>) -> ClipsRun {
+    ClipsRun { open: .None, list: .None, stale: false, removing: Vec.new_linear(), thumbs: Icons.of_clips(pictures) }
+}
+
+pub fn ClipsRun.is_open(r: ClipsRun) -> bool { r.open is .Some(_) }
+
+fn stop_listing(move l: Option<Listing>) needs { std.sys.Process } {
+    match move l {
+        .Some(old) => { let Listing { child, .. } = move old; child.abort() }
+        .None => ()
+    }
+}
+
+fn ClipsRun.read(mut r: ClipsRun) needs { std.sys.Process, std.sys.Clock } {
+    r.stale = false
+    let child = start(["cliphist", "list"]) catch {
+        std.sys.IoError { .. } => {
+            r.take([])
+            return
+        }
+    }
+    stop_listing(std.mem.replace(mut r.list, .Some(Listing { child: child, since: std.sys.Clock.now(), got: std.bytes.Bytes.new() })))
+}
+
+fn ClipsRun.take(mut r: ClipsRun, raw: [u8]) {
+    if std.mem.take(mut r.open) is .Some(open) {
+        let s = open
+        s.app.take(read_clips(raw))
+        s.scene.invalidate()
+        r.open = .Some(s)
+    }
+}
+
+/// Opens the panel, or closes it. False if the window cannot open.
+pub fn ClipsRun.toggle(mut r: ClipsRun, look: Look) -> bool needs { ui.WindowHost, ui.WaylandHost, std.sys.Host } {
+    if r.is_open() { r.shut(); return true }
+    let app = Clips.new(look)
+    let .Some(sheet) = open_sheet("rice-clipboard", move app) else { return false }
+    r.open = .Some(sheet)
+    r.read()
+    true
+}
+
+pub fn ClipsRun.shut(mut r: ClipsRun) needs { ui.WindowHost, std.sys.Process } {
+    stop_listing(std.mem.replace(mut r.list, .None))
+    r.thumbs.forget_window()
+    if std.mem.take(mut r.open) is .Some(s) { let gone = s; gone.sheet_close() }
+}
+
+fn Sheet.sheet_close(mut s: Sheet<Clips, ClipKey>) needs { ui.WindowHost } { s.win.close() }
+
+fn ClipsRun.remove(mut r: ClipsRun, words: Vec<str>) needs { std.sys.Process, std.sys.Clock } {
+    let child = start(words) catch { std.sys.IoError { .. } => return }
+    r.removing.push_linear(Removing { child: child, since: std.sys.Clock.now() })
+}
+
+fn ClipsRun.obey(mut r: ClipsRun, mut s: Sheet<Clips, ClipKey>) needs { std.sys.Host } {
+    for deed in std.mem.take(mut s.app.todo) {
+        match deed {
+            // goes on without the shell, as the clipboard has to
+            .Copy { id, mime } => launch(["setsid", "-f", "sh", "-c", COPY_CLIP, "sh", id.clone(), mime.clone()])
+            .Delete { id } => { if is_id(id) { r.remove(["sh", "-c", DELETE_CLIP, "sh", id.clone()]) } }
+            .Wipe => {
+                r.remove(["cliphist", "wipe"])
+                r.thumbs.forget_pixels() // numbers may be used again
+            }
+        }
+        r.stale = true
+    }
+}
+
+fn ClipsRun.collect(mut r: ClipsRun) needs { std.sys.Host, ui.WindowHost } {
+    let now = std.sys.Clock.now()
+    let left: Vec<Removing> = Vec.new_linear()
+    while !r.removing.is_empty_linear() {
+        let .Ok(job) = try r.removing.pop_linear() else { break }
+        let over = job.child.try_wait() catch { std.sys.IoError { .. } => .None }
+        if over is .None && now - job.since < CLIP_PATIENCE { left.push_linear(move job); continue }
+        let Removing { child, .. } = move job
+        child.abort()
+    }
+    std.Vec.drain_with(std.mem.replace(mut r.removing, move left)) { move j => let Removing { child, .. } = move j; child.abort() }
+    if r.stale && r.removing.is_empty_linear() && r.is_open() { r.read() }
+    // after `read`: a program must not be younger than the time it is measured by
+    let later = std.sys.Clock.now()
+    match std.mem.replace(mut r.list, .None) {
+        .Some(l) => {
+            let job = move l
+            let more = read_now(mut job.child, mut job.got)
+            if more && later - job.since < CLIP_PATIENCE && job.got.len() < CLIP_LIST_MAX { stop_listing(std.mem.replace(mut r.list, .Some(move job))) } else {
+                let Listing { child, since: _, got } = move job
+                child.abort()
+                // an older list would bring back what is on its way out
+                if r.removing.is_empty_linear() { r.take(got.view_of()) } else { r.stale = true }
+            }
+        }
+        .None => ()
+    }
+}
+
+/// One turn of the loop.
+pub fn ClipsRun.round(mut r: ClipsRun, look: Look) needs { ui.WindowHost, std.sys.Host } {
+    r.collect()
+    let .Some(open) = std.mem.take(mut r.open) else { return }
+    let s = open
+    s.app.now = std.sys.Clock.now()
+    if s.app.look != look { s.app.look = look; s.scene.invalidate() }
+    if s.app.set_height(s.scene.vp().h) { s.scene.invalidate() }
+    for i in s.app.top..std.num.min(s.app.top + s.app.shown(), s.app.list.len()) {
+        if s.app.list[i].picture { r.thumbs.want(s.app.list[i].id) }
+    }
+    if r.thumbs.collect(mut s.win) { s.app.icons = r.thumbs.ids.clone(); s.scene.invalidate() }
+    let alive = s.round(10)
+    r.obey(mut s)
+    let closing = !alive || s.app.closing
+    r.open = .Some(s)
+    if closing { r.shut() }
+}
+
+pub fn ClipsRun.close(move r: ClipsRun) needs { ui.WindowHost, std.sys.Process } {
+    r.shut()
+    let ClipsRun { list, removing, thumbs, .. } = move r
+    stop_listing(move list)
+    std.Vec.drain_with(move removing) { move j => let Removing { child, .. } = move j; child.abort() }
+    thumbs.close()
+}
+
+/// `rice-shell clip ID`: the pixels of a picture in the history, on standard output.
+fn print_clip(id: str) -> u8 needs { std.sys.Process, std.sys.Stdio } {
+    if !is_id(id) { return 1 }
+    let cmd = std.sys.command("cliphist")
+    cmd.args.push("decode")
+    // the same process group: ending this one ends cliphist too
+    let child = std.sys.spawn_io(cmd, std.sys.SpawnOptions { stdin: .Pipe, stdout: .Capture, stderr: .Null, own_group: false, reset_sigpipe: true }) catch { std.sys.IoError { .. } => return 1 }
+    let _ = try child.write_all(std.bytes.of_str("$id\t\n"))
+    child.close_stdin()
+    let got = std.bytes.Bytes.new()
+    let whole = loop {
+        let n = child.read_stdout_within(mut got, 3_000_000_000) catch { std.sys.IoError { .. } => break false }
+        if n == 0 { break true }
+        if got.len() > CLIP_PICTURE_MAX { break false }
+    }
+    child.abort()
+    if !whole { return 1 }
+    let .Some(out) = decode_picture(got.view_of(), CLIP_PIXELS) else { return 1 }
+    std.sys.Stdio.write_out(out) catch { std.sys.IoError { .. } => return 1 }
+    0
+}

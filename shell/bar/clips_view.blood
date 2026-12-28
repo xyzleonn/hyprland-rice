@@ -1,0 +1,87 @@
+/// What the clipboard history looks like: the launcher's panel, with the entries in it.
+namespace bar
+
+fn clip_row(c: Clips, at: u64, mut v: ui.View<ClipKey>) {
+    let e = c.list[at].clone()
+    let here = at == c.chosen
+    let l = c.look
+    let ink = if here { l.ink } else { l.text }
+    let quiet = if here { l.ink.with_alpha(0.9) } else { l.muted }
+    let plate = v.style(ui.Style { radius: 10.0, bg: if here { .Some(l.primary) } else { .None }, hover_bg: if here { .Some(l.primary) } else { .Some(l.raised) } })
+    let words = v.style(ui.Style { color: .Some(ink), font: text_font(), text_align: .Some(.Left) })
+    let less = v.style(ui.Style { color: .Some(quiet), font: small_font(), text_align: .Some(.Right) })
+    let sign = v.style(ui.Style { color: .Some(ink), font: big_icon_font() })
+    let picture = if e.picture { c.icons.lookup(e.id) ?? ui.ImageId.none() } else { ui.ImageId.none() }
+    v.row("row$at", ui.Box { h: .Fixed(44.0), align: .Center, gap: 12.0, pad: ui.Insets.xy(12.0, 0.0), style: plate }) { mut v =>
+        v.on_click(.Pick { at: at })
+        v.row("sign", ui.Box { w: .Fixed(32.0), h: .Fixed(32.0), align: .Center, justify: .Center }) { mut v =>
+            if picture.is_none() { v.text("glyph", if e.picture { "󰋩" } else { "󰅍" }, sign) } else { v.image("thumb", ui.Size { w: 32.0, h: 32.0 }, picture) }
+        }
+        v.text_box("title", short(e.text, 160), .Fill, .Fixed(22.0), words)
+        if !e.hint.is_empty() { v.text_box("hint", short(e.hint, 40), .Fixed(180.0), .Fixed(18.0), less) }
+    }
+}
+
+pub fn draw_clips(c: Clips, mut v: ui.View<ClipKey>) {
+    let no = ui.Mods {}
+    let shift = ui.Mods { shift: true }
+    v.key(ui.KeyIn.F { n: 24 }, no, .Begin)
+    v.key(.Up, no, .Up)
+    v.key(.Down, no, .Down)
+    v.key(.Tab, no, .Down)
+    v.key(.Tab, shift, .Up)
+    v.key(.PageUp, no, .PageUp)
+    v.key(.PageDown, no, .PageDown)
+    v.key(.Enter, no, .Enter)
+    v.key(.Escape, no, .Escape)
+
+    let l = c.look
+    let panel = v.style(ui.Style { bg: .Some(l.surface.with_alpha(0.92)), radius: 18.0, border: .Some(l.raised), border_w: 1.0 })
+    let line = v.style(ui.Style { bg: .Some(l.raised) })
+    let head = v.style(ui.Style { color: .Some(l.muted), font: small_font(), text_align: .Some(.Left) })
+    let sign = v.style(ui.Style { color: .Some(l.muted), font: big_icon_font() })
+    let typed = v.style(ui.Style { color: .Some(l.text), font: field_font(), caret_ink: .Some(l.primary), radius: 10.0, bg: .Some(l.surface.with_alpha(0.01)) })
+    let wipe = v.style(ui.Style { color: .Some(if c.armed { l.error } else { l.muted }), font: small_font() })
+    let button = v.style(ui.Style { radius: 10.0, hover_bg: .Some(l.raised) })
+
+    v.stack("all", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        v.col("ground", ui.Box { w: .Fill, h: .Fill }) { mut v => v.on_click(.Escape) }
+        v.col("place", ui.Box { w: .Fill, h: .Hug, align: .Center, pad: ui.Insets { left: 0.0, top: c.above(), right: 0.0, bottom: 0.0, specified: true } }) { mut v =>
+            v.on_click(.Escape)
+            v.col("panel", ui.Box { w: .Fixed(PANEL_W), h: .Hug, pad: ui.Insets.xy(8.0, 8.0), style: panel }) { mut v =>
+                v.on_click(.Nothing)
+                v.row("search", ui.Box { h: .Fixed(FIELD_H), align: .Center, gap: 8.0, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
+                    v.text("sign", "󰅍", sign)
+                    v.field("q", "Search the clipboard", c.q, ui.FieldSpec { h: .Fixed(FIELD_H - 8.0), font: .Some(field_font()), style: typed }, { move t => ClipKey.Typed { text: t } })
+                    // the field would take this for itself
+                    v.on_key(.Delete, shift, .Delete)
+                }
+                v.spacer_styled("line", .Fill, .Fixed(1.0), line)
+                if c.list.is_empty() {
+                    v.row("none", ui.Box { h: .Fixed(44.0), align: .Center, pad: ui.Insets.xy(12.0, 0.0) }) { mut v => v.text("text", c.empty_text(), head) }
+                }
+                for at in c.top..std.num.min(c.top + c.shown(), c.list.len()) { clip_row(c, at, mut v) }
+                if !c.all.is_empty() {
+                    v.row("wipe", ui.Box { h: .Fixed(36.0), align: .Center, justify: .Center, style: button }) { mut v =>
+                        v.on_click(.Wipe)
+                        v.text("text", if c.armed { "Really clear everything?" } else { "Clear history" }, wipe)
+                    }
+                }
+            }
+            v.on_input() { move e =>
+                match e.kind {
+                    .Wheel { dy, precise, .. } => ui.Reply.Send(ClipKey.Wheel { by: if precise { dy } else if dy > 0.0 { 44.0 } else if dy < 0.0 { -44.0 } else { 0.0 } })
+                    _ => .Pass
+                }
+            }
+        }
+    }
+}
+
+impl ui.App<ClipKey> for Clips {
+    fn draw(s: Clips, mut v: ui.View<ClipKey>) { draw_clips(s, mut v) }
+    fn on(mut s: Clips, msg: ClipKey, mut cmds: ui.Cmds<ClipKey>) {
+        cmds.focus(field_id())
+        s.press(msg)
+    }
+}

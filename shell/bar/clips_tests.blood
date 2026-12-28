@@ -1,0 +1,79 @@
+namespace bar
+
+fn clips_from(text: str) -> Vec<Clip> { read_clips(std.bytes.of_str(text).view_of()) }
+
+test "entries of cliphist" {
+    let c = clips_from("5\t[[ binary data 3 KiB png 300x200 ]]\n4\tbinary data image/jpeg\n3\ta\tb  c\nx\tno number\n\t\n2\t[[ binary data ]]\n1\t-rf ü\n")
+    assert c.len() == 5
+    assert c[0] == Clip { id: "5", text: "Picture", picture: true, hint: "3 KiB png 300x200", mime: "image/png" }
+    assert c[1].mime == "image/jpeg" && c[1].picture
+    assert c[2].text == "a b c" && !c[2].picture && c[2].mime == ""
+    assert c[3].text == "[[ binary data ]]" && !c[3].picture
+    assert c[4].text == "-rf ü"
+    assert clips_from("").is_empty() && clips_from("\n\n").is_empty()
+}
+
+test "broken and huge entries" {
+    let raw = std.bytes.Bytes.new()
+    raw.push_str("2\t")
+    raw.push_byte(0xff)
+    raw.push_byte(0x00)
+    raw.push_str("z\n1\t")
+    for _ in 0..600_000u64 { raw.push_str("öffnen ") }
+    let c = read_clips(raw.view_of())
+    assert c.len() == 2 && c[0].text == "Binary data"
+    assert c[1].text.starts_with("öffnen öffnen") && c[1].text.len() < 500
+    let many = std.bytes.Bytes.new()
+    for i in 0..400u64 { many.push_str("$i\tentry\n") }
+    assert read_clips(many.view_of()).len() == 300
+}
+
+fn history() -> Clips {
+    let c = Clips.new(Look.fallback())
+    c.take(clips_from("3\tgreen apple\n2\tred Apple pie\n1\tbanana\n"))
+    c
+}
+
+test "search and copy" {
+    let c = history()
+    c.press(.Typed { text: "PIE apple" })
+    assert c.list.len() == 1
+    c.press(.Enter)
+    assert c.todo == [ClipDeed.Copy { id: "2", mime: "" }] && c.closing
+    let d = history()
+    d.press(.Typed { text: "nothing" })
+    d.press(.Enter)
+    d.press(.Delete)
+    assert d.todo.is_empty() && !d.closing && d.empty_text() == "Nothing found."
+}
+
+test "removing keeps the row that moved up chosen" {
+    let c = history()
+    c.press(.Down)
+    c.press(.Delete)
+    assert c.todo == [ClipDeed.Delete { id: "2" }]
+    assert c.list.len() == 2 && c.list[c.chosen].id == "1"
+    c.press(.Delete)
+    assert c.chosen == 0 && c.list[0].id == "3"
+    c.press(.Delete)
+    assert c.list.is_empty() && c.empty_text() == "Nothing copied yet."
+}
+
+test "clearing needs a second press" {
+    let c = history()
+    c.press(.Wipe)
+    assert c.todo.is_empty() && c.armed
+    c.press(.Down)
+    c.press(.Wipe)
+    assert c.todo.is_empty()
+    c.now = 5_000_000_000
+    c.press(.Wipe)
+    assert c.todo.is_empty()
+    c.press(.Wipe)
+    assert c.todo == [ClipDeed.Wipe] && c.list.is_empty()
+}
+
+test "numbers only" {
+    assert is_id("0") && is_id("123")
+    for bad in ["", "1 2", "-1", "1;ls", "1\t", "1234567890123456789"] { assert !is_id(bad) }
+}
