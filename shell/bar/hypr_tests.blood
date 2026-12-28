@@ -1,0 +1,114 @@
+namespace bar
+
+const MONITORS: str = """
+[{"id":1,"name":"HDMI-A-1","x":2560,"y":0,"focused":false,"activeWorkspace":{"id":7,"name":"7"},"specialWorkspace":{"id":0,"name":""}},
+{"id":0,"name":"DP-1","x":0,"y":0,"focused":true,"activeWorkspace":{"id":2,"name":"2"},"specialWorkspace":{"id":0,"name":""}}]
+"""
+const WORKSPACES: str = """
+[{"id":11,"name":"11","monitor":"DP-1","windows":1},{"id":2,"name":"2","monitor":"DP-1","windows":2},
+{"id":-98,"name":"special:scratch","monitor":"DP-1","windows":1},{"id":7,"name":"7","monitor":"HDMI-A-1","windows":1},{"id":3,"name":"3","monitor":"HDMI-A-1","windows":1}]
+"""
+const CLIENTS: str = """
+[{"address":"0x1","workspace":{"id":2,"name":"2"},"title":"second","focusHistoryID":3},
+{"address":"0x2","workspace":{"id":2,"name":"2"},"title":"first","focusHistoryID":0},
+{"address":"0x3","workspace":{"id":7,"name":"7"},"title":"other screen","focusHistoryID":1},
+{"address":"0x4","workspace":{"id":11,"name":"11"},"title":"hidden","focusHistoryID":2}]
+"""
+
+test "workspace numbers follow hypr/spaces.lua" {
+    assert slot_id(0, 1) == 1
+    assert slot_id(0, 6) == 11
+    assert slot_id(1, 1) == 6
+    assert slot_id(1, 6) == 16
+    assert slot_id(2, 1) == 21
+    for id in 1..=40i64 {
+        let (slot, n) = slot_place(id)
+        assert slot_id(slot, n) == id
+        assert n >= 1 && n <= 10
+    }
+}
+
+test "events" {
+    for line in ["workspacev2>>3,3", "openwindow>>a,1,foot,x", "closewindow>>a", "movewindowv2>>a,2,2", "focusedmon>>DP-1,2"] {
+        assert parse_event(line) == Event.Refresh
+    }
+    for line in ["activewindowv2>>a", "windowtitlev2>>a,b>>c,d"] { assert parse_event(line) == Event.Title }
+    for line in ["monitoraddedv2>>1,DP-1,x", "monitorremoved>>DP-1"] { assert parse_event(line) == Event.Monitors }
+    for line in ["foo", "", ">>", "workspace"] { assert parse_event(line) == Event.Ignore }
+}
+
+test "order of the monitors comes from the settings" {
+    assert read_order("{\"primary\":\"HDMI-A-1\",\"monitors\":[{\"name\":\"DP-1\",\"mode\":\"x\"},{\"name\":\"HDMI-A-1\"}],\"gaps\":5}") == ["HDMI-A-1", "DP-1"]
+    assert read_order("").len() == 0
+    assert read_order("{\"primary\":\"\",\"monitors\":[]}").len() == 0
+    assert read_order("{\"primary\":3}").len() == 0
+}
+
+test "monitors with their workspaces and titles" {
+    let order: Vec<str> = ["DP-1"]
+    let all = read_monitors(MONITORS, WORKSPACES, CLIENTS, order)?
+    assert all.len() == 2
+    assert all[0].name == "DP-1"
+    assert all[0].focused
+    assert all[0].title == "first"
+    assert all[1].title == "other screen"
+    // 1 to 5 are always there, but 3 is on the other monitor right now; 11 is its sixth
+    let ids: Vec<i64> = []
+    let ns: Vec<i64> = []
+    for s in all[0].spaces { ids.push(s.id); ns.push(s.n) }
+    assert ids == [1, 2, 4, 5, 11]
+    assert ns == [1, 2, 4, 5, 6]
+    assert all[0].spaces[1].active
+    assert !all[0].spaces[0].active
+    assert all[0].spaces[1].windows == 2
+    assert all[0].spaces[0].windows == 0
+    let other: Vec<i64> = []
+    for s in all[1].spaces { other.push(s.id) }
+    assert other == [3, 6, 7, 8, 9, 10]
+    assert all[1].spaces[2].active
+}
+
+test "the other monitor first" {
+    let order: Vec<str> = ["HDMI-A-1", "DP-1"]
+    let all = read_monitors(MONITORS, "[]", "[]", order)?
+    assert all[0].name == "HDMI-A-1"
+    assert all[0].spaces[0].id == 1
+    assert all[1].spaces[0].id == 6
+    assert all[0].title == ""
+}
+
+test "broken answers fail" {
+    let none: Vec<str> = []
+    assert (try read_monitors("unknown request", "[]", "[]", none)).is_err()
+}
+
+test "long titles are cut" {
+    let long = ""
+    for _ in 0..500u64 { long.push("a") }
+    let cut = short(long, 80)
+    assert cut.ends_with("…")
+    assert count(cut) == 80
+    assert short("one\ntwo\tthree", 80) == "one two three"
+    assert short("a>>b, c", 80) == "a>>b, c"
+    assert short("abc", 3) == "abc"
+    let emoji = "👩‍💻👩‍💻👩‍💻👩‍💻"
+    for most in 1..12u64 {
+        let part = short(emoji, most)
+        assert count(part) <= most
+        std.bytes.validate_utf8(std.bytes.of_str(part).view_of())?
+    }
+}
+
+fn count(s: str) -> u64 {
+    let n: u64 = 0
+    for _ in s.chars() { n += 1 }
+    n
+}
+
+test "requests for a click on a workspace" {
+    let c = focus_commands("DP-1", 6)
+    assert c.len() == 2
+    assert c[0] == "dispatch hl.dsp.focus({ monitor = \"DP-1\" })"
+    assert c[1] == "dispatch hl.dsp.focus({ workspace = 6, on_current_monitor = true })"
+    assert focus_commands("a\"b\\", 1)[0] == "dispatch hl.dsp.focus({ monitor = \"a\\\"b\\\\\" })"
+}

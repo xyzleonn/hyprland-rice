@@ -1,0 +1,168 @@
+/// What Hyprland says: monitors, workspaces, titles, and the events that announce changes.
+namespace bar
+
+@derive(Copy)
+pub struct Space { id: i64, n: i64, active: bool, windows: i64 }
+
+pub struct Monitor { id: i64, name: str, focused: bool, title: str, spaces: Vec<Space> }
+
+/// How much has to be read again.
+@derive(Copy, Eq)
+pub enum Event {
+    Refresh
+    Monitors
+    Title
+    Ignore
+}
+
+@derive(Copy, std.Json)
+struct RawPlace { id: i64 }
+@derive(std.Json)
+struct RawMonitor { id: i64, name: str, focused: bool = false, activeWorkspace: RawPlace }
+@derive(std.Json)
+struct RawSpace { id: i64, monitor: str = "", windows: i64 = 0 }
+@derive(std.Json)
+struct RawClient { workspace: RawPlace, title: str = "", focusHistoryID: i64 = -1 }
+@derive(std.Json)
+struct RawNamed { name: str = "" }
+@derive(std.Json)
+struct RawSettings { primary: str = "", monitors: Vec<RawNamed> = [] }
+
+/// How many workspaces are shown even if they are empty.
+const ALWAYS: i64 = 5
+
+/// The number Hyprland gives workspace `n` of a monitor, see hypr/spaces.lua.
+pub fn slot_id(slot: i64, n: i64) -> i64 {
+    if slot == 0 { return if n <= 5 { n } else { n + 5 } }
+    if slot == 1 { return if n <= 5 { n + 5 } else { n + 10 } }
+    slot * 10 + n
+}
+
+/// The other way round: the monitor and its workspace.
+pub fn slot_place(id: i64) -> (i64, i64) {
+    let n = (id - 1) % 10 + 1
+    if id > 20 { return ((id - 1) / 10, n) }
+    let late: i64 = if id > 10 { 5 } else { 0 }
+    if n <= 5 { (0, n + late) } else { (1, n - 5 + late) }
+}
+
+pub fn parse_event(line: str) -> Event {
+    let at = line.find(">>") catch { NotFound { .. } => return .Ignore }
+    let name = line[0..at]
+    let monitors: Vec<str> = ["monitoradded", "monitoraddedv2", "monitorremoved", "monitorremovedv2"]
+    let titles: Vec<str> = ["activewindow", "activewindowv2", "windowtitle", "windowtitlev2"]
+    let refresh: Vec<str> = [
+        "workspace", "workspacev2", "focusedmon", "focusedmonv2", "createworkspace", "createworkspacev2"
+        "destroyworkspace", "destroyworkspacev2", "moveworkspace", "moveworkspacev2"
+        "openwindow", "closewindow", "movewindow", "movewindowv2", "configreloaded"
+    ]
+    if monitors.contains(name) { return .Monitors }
+    if titles.contains(name) { return .Title }
+    if refresh.contains(name) { .Refresh } else { .Ignore }
+}
+
+/// The monitors as the settings order them, the main one first. Broken settings: none.
+pub fn read_order(settings: str) -> Vec<str> {
+    let raw = std.json.decode<RawSettings>(settings) catch { std.json.Bad { .. } => return [] }
+    let out: Vec<str> = []
+    if !raw.primary.is_empty() { out.push(raw.primary.clone()) }
+    for m in raw.monitors {
+        if !m.name.is_empty() && !out.contains(m.name) { out.push(m.name.clone()) }
+    }
+    out
+}
+
+/// `monitors`, `workspaces` and `clients` are what Hyprland answers to `j/...`.
+pub fn read_monitors(monitors: str, workspaces: str, clients: str, order: Vec<str>) -> Vec<Monitor> fails { std.json.Bad } {
+    let raw = std.json.decode<Vec<RawMonitor>>(monitors)?
+    let spaces = std.json.decode<Vec<RawSpace>>(workspaces)?
+    let windows = std.json.decode<Vec<RawClient>>(clients)?
+    raw.sort_by() { a, b => a.id.cmp(b.id) }
+    let names: Vec<str> = []
+    for name in order {
+        for m in raw { if m.name == name { names.push(name.clone()) } }
+    }
+    for m in raw { if !names.contains(m.name) { names.push(m.name.clone()) } }
+
+    let out: Vec<Monitor> = []
+    let slot: i64 = 0
+    for name in names {
+        for m in raw {
+            if m.name != name { continue }
+            let here = m.activeWorkspace.id
+            let list: Vec<Space> = []
+            for s in spaces {
+                if s.id > 0 && s.monitor == name {
+                    list.push(Space { id: s.id, n: slot_place(s.id).1, active: s.id == here, windows: s.windows })
+                }
+            }
+            for n in 1..=ALWAYS {
+                let id = slot_id(slot, n)
+                let there = false
+                for s in spaces { if s.id == id { there = true } }
+                if !there { list.push(Space { id: id, n: n, active: id == here, windows: 0 }) }
+            }
+            list.sort_by() { a, b => a.id.cmp(b.id) }
+            // the window used last on the workspace in front
+            let title = ""
+            let best = std.i64.MAX
+            for w in windows {
+                if w.workspace.id == here && w.focusHistoryID >= 0 && w.focusHistoryID < best {
+                    best = w.focusHistoryID
+                    title = w.title.clone()
+                }
+            }
+            out.push(Monitor { id: m.id, name: name.clone(), focused: m.focused, title: title, spaces: list })
+        }
+        slot += 1
+    }
+    out
+}
+
+/// One line with at most `most` characters.
+pub fn short(title: str, most: u64) -> str {
+    let total: u64 = 0
+    for _ in title.chars() { total += 1 }
+    let keep = if total > most { std.num.max(most, 1) - 1 } else { total }
+    let out = ""
+    let n: u64 = 0
+    for c in title.chars() {
+        if n == keep { break }
+        if c < 32 || c == 127 { out.push(" ") } else { std.text.push_char(mut out, c) }
+        n += 1
+    }
+    if total > most { out.push("…") }
+    out
+}
+
+fn quoted(s: str) -> str {
+    let body = s.replace("\\", "\\\\").replace("\"", "\\\"")
+    "\"$body\""
+}
+
+/// What a click on a workspace asks for, one request after the other.
+pub fn focus_commands(monitor: str, id: i64) -> Vec<str> {
+    let name = quoted(monitor)
+    [
+        "dispatch hl.dsp.focus({ monitor = $name })"
+        "dispatch hl.dsp.focus({ workspace = $id, on_current_monitor = true })"
+    ]
+}
+
+/// The path of one of Hyprland's two sockets.
+pub fn socket_path(name: str) -> Option<str> needs { std.sys.Env } {
+    let .Some(run) = std.sys.Env.var("XDG_RUNTIME_DIR") else { return .None }
+    let .Some(which) = std.sys.Env.var("HYPRLAND_INSTANCE_SIGNATURE") else { return .None }
+    .Some("$run/hypr/$which/$name")
+}
+
+/// Asks Hyprland one thing and waits for the answer.
+pub fn request(command: str) -> str needs { std.sys.Env, std.sys.Unix, std.sys.Net } fails { std.sys.IoError, std.Malformed } {
+    let .Some(path) = socket_path(".socket.sock") else { return "" }
+    let fd = std.sys.Unix.connect(path)?
+    defer { std.sys.Net.close(move fd) catch { std.sys.IoError { .. } => () } }
+    std.sys.Net.send(fd, std.bytes.of_str(command).view_of())?
+    let into = std.bytes.Bytes.new()
+    while std.sys.Net.recv(fd, mut into)? > 0 {}
+    into.to_str()?
+}
