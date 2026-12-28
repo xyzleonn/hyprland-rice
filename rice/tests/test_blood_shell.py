@@ -72,25 +72,52 @@ class BloodShell(unittest.TestCase):
         self.assertIn("-x rice-shell", " ".join(self.lines("killed")))
         self.assertEqual(self.lines("qs"), ["bar="])
 
-    def test_launcher_keys(self):
-        """The new launcher if the shell answers, else the old one."""
+    def keys(self):
+        """The commands behind the described keys of hyprland.lua, as sh gets them."""
         config = (SCRIPTS.parent / "hyprland.lua").read_text()
         start = dict(re.findall(r'^local (\w+)\s*= "(.*?)"', config, re.M))
-        for name, old, new in (("Apps: Launch an app", "ipc call ui toggle launcher", "launcher"), ("Apps: Search files", "ipc call ui launcher files", "launcher files")):
-            line = next(l for l in config.splitlines() if f'"{name}"' in l)
-            parts = re.search(r'run\(mod \.\. "[^"]*",\s*(.*?),\s*"Apps: ', line).group(1).split(" .. ")
-            command = "".join(p[1:-1] if p[0] == '"' else start[p] for p in parts)
-            self.program("bin/qs", 'echo "$@" >> "$HOME/qs"')
+        found = {}
+        for line in config.splitlines():
+            if m := re.match(r'run\(mod \.\. "[^"]*",\s*(.*),\s*"([^"]*: [^"]*)"\)', line):
+                parts = m.group(1).split(" .. ")
+                if all(p[0] == '"' or p in start for p in parts):
+                    found[m.group(2)] = "".join(p[1:-1] if p[0] == '"' else start[p] for p in parts)
+        return found
+
+    def press(self, command, end):
+        """What was asked of the old and the new shell. `end` is how rice-shell ends, None if there is none."""
+        for f in ("old", "new"):
+            (self.home / f).unlink(missing_ok=True)
+        self.program("bin/qs", 'echo "qs $*" >> "$HOME/old"')
+        self.program(".config/hypr/scripts/screenshot", 'echo "screenshot $*" >> "$HOME/old"')
+        if end:
+            self.program(".local/bin/rice-shell", f'echo "$@" >> "$HOME/new"\n{end}')
+        else:
+            (self.home / ".local/bin/rice-shell").unlink(missing_ok=True)
+        subprocess.run(["sh", "-c", command], env=self.env, timeout=5, stderr=subprocess.DEVNULL)
+        return self.lines("old"), self.lines("new")
+
+    def test_keys_of_the_panels(self):
+        """The new shell if it answers, else what the key did before."""
+        keys = self.keys()
+        for name, old, new in (
+                ("Apps: Launch an app", "qs ipc call ui toggle launcher", "launcher"),
+                ("Apps: Search files", "qs ipc call ui launcher files", "launcher files"),
+                ("Desktop: Dashboard", "qs ipc call ui toggle dashboard", "quick"),
+                ("Session: Log off, reboot, power off", "qs ipc call ui toggle dashboard", "quick"),
+                ("Tools: Clipboard history", "qs ipc call ui toggle clipboard", "clipboard"),
+                ("Desktop: Night light", "qs ipc call ui night", "night"),
+                ("Desktop: Switch sound output", "qs ipc call ui audio", "output"),
+                ("Tools: More screenshots", "qs ipc call ui toggle screenshot", "shots")):
             for end, asked in (("exit 0", []), ("exit 1", [old]), (None, [old])):
-                for f in ("qs", "asked"):
-                    (self.home / f).unlink(missing_ok=True)
-                if end:
-                    self.program(".local/bin/rice-shell", f'echo "$@" >> "$HOME/asked"\n{end}')
-                else:
-                    (self.home / ".local/bin/rice-shell").unlink()
-                subprocess.run(["sh", "-c", command], env=self.env, timeout=5, stderr=subprocess.DEVNULL)
-                self.assertEqual(self.lines("qs"), asked, name)
-                self.assertEqual(self.lines("asked"), [new] if end else [])
+                self.assertEqual(self.press(keys[name], end), (asked, [new] if end else []), (name, end))
+
+    def test_keys_of_screenshots(self):
+        """A screenshot that failed is not taken a second time by the old script."""
+        keys = self.keys()
+        for name, mode in (("Tools: Copy screen area", "copy"), ("Tools: Copy text from the screen", "text")):
+            for end, asked, new in (("exit 0", [], [f"shot {mode}"]), ("exit 1", [], [f"shot {mode}"]), (None, [f"screenshot {mode}"], [])):
+                self.assertEqual(self.press(keys[name], end), (asked, new), (name, end))
 
 
 if __name__ == "__main__":

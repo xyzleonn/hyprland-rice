@@ -51,6 +51,8 @@ librsvg
 libnotify
 # Audio (preselected in the CachyOS installer)
 pipewire-pulse
+libpulse
+networkmanager
 wireplumber
 # Apps and fonts (preselected in the CachyOS installer)
 fastfetch

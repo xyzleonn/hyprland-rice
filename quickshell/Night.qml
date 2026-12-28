@@ -20,6 +20,8 @@ Singleton {
     }
     function apply() {
         active = wanted();
+        // the new shell has its own night light switch, two of them would undo each other
+        if (Quickshell.env("RICE_BLOOD_BAR") === "1") return;
         UI.run(active ? ["hyprctl", "hyprsunset", "temperature", String(Config.s.nightTemp)]
                       : ["hyprctl", "hyprsunset", "identity"]);
     }

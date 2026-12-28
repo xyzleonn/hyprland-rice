@@ -11,7 +11,7 @@ local terminal = s.terminal
 local browser  = s.browser
 local scripts  = "~/.config/hypr/scripts/"
 local shell    = "qs ipc call ui "
-local blood    = "~/.local/bin/rice-shell " -- the new shell, see shell/. Without it the old launcher opens.
+local blood    = "~/.local/bin/rice-shell " -- the new shell, see shell/. Without it the old panels open.
 
 -- Game mode: the shell creates this file while a game is open, see quickshell/Game.qml.
 local marker = io.open((os.getenv("XDG_RUNTIME_DIR") or "") .. "/rice-game")
@@ -114,12 +114,13 @@ hl.animation({ leaf = "layers",           enabled = true, speed = 2.5 * slow, be
 hl.animation({ leaf = "border",           enabled = true, speed = 5 * slow,   bezier = "smooth" })
 
 -- Only the panels themselves are blurred, not the empty space around them.
-for _, name in ipairs({ "bar", "dock", "panel", "toast", "osd", "prompt", "launcher" }) do
+for _, name in ipairs({ "bar", "dock", "panel", "toast", "osd", "prompt", "launcher", "quick", "clipboard", "shots" }) do
     hl.layer_rule({ name = "blur-" .. name, match = { namespace = "rice-" .. name }, blur = true, ignore_alpha = 0.25 })
 end
 hl.layer_rule({ name = "blur-blood-bar", match = { namespace = "^rice-bar-\\d+-\\d+$" }, blur = true, ignore_alpha = 0.25 })
 hl.layer_rule({ name = "panel-anim", match = { namespace = "rice-panel" }, no_anim = true })
 hl.layer_rule({ name = "launcher-anim", match = { namespace = "rice-launcher" }, no_anim = true })
+hl.layer_rule({ name = "blood-panel-anim", match = { namespace = "^rice-(quick|clipboard|shots)$" }, no_anim = true })
 hl.layer_rule({ name = "wallpaper-anim", match = { namespace = "rice-wallpaper" }, no_anim = true })
 
 ---- Window rules ----
@@ -185,24 +186,24 @@ run(mod .. " + SHIFT + Space", blood .. "launcher files || " .. shell .. "launch
 run(mod .. " + B",         browser,                     "Apps: Browser")
 run(mod .. " + E",         s.files,                     "Apps: Files")
 
-run(mod .. " + D",         shell .. "toggle dashboard",   "Desktop: Dashboard")
+run(mod .. " + D", blood .. "quick || " .. shell .. "toggle dashboard", "Desktop: Dashboard")
 run(mod .. " + comma",     shell .. "settings ''",        "Desktop: Settings")
 run(mod .. " + slash",     shell .. "toggle shortcuts",   "Desktop: This overview")
 run(mod .. " + W",         shell .. "toggle wallpapers", "Desktop: Pick wallpaper")
 run(mod .. " + SHIFT + W", "qs ipc call wallpaper random", "Desktop: Random wallpaper")
-run(mod .. " + N",         shell .. "night",              "Desktop: Night light")
+run(mod .. " + N", blood .. "night || " .. shell .. "night", "Desktop: Night light")
 run(mod .. " + SHIFT + A", shell .. "awake",              "Desktop: Keep awake")
-run(mod .. " + A",         shell .. "audio",              "Desktop: Switch sound output")
+run(mod .. " + A", blood .. "output || " .. shell .. "audio", "Desktop: Switch sound output")
 run(mod .. " + SHIFT + R", scripts .. "restart-shell",    "Desktop: Restart the shell")
 
-run(mod .. " + V",         shell .. "toggle clipboard",   "Tools: Clipboard history")
+run(mod .. " + V", blood .. "clipboard || " .. shell .. "toggle clipboard", "Tools: Clipboard history")
 run(mod .. " + period",    shell .. "launcher emoji",     "Tools: Emoji and symbols")
-run(mod .. " + P",         scripts .. "screenshot copy",  "Tools: Copy screen area")
-run(mod .. " + SHIFT + P", shell .. "toggle screenshot",  "Tools: More screenshots")
-run(mod .. " + SHIFT + T", scripts .. "screenshot text",  "Tools: Copy text from the screen")
+run(mod .. " + P", "[ -x ~/.local/bin/rice-shell ] && exec " .. blood .. "shot copy || " .. scripts .. "screenshot copy", "Tools: Copy screen area")
+run(mod .. " + SHIFT + P", blood .. "shots || " .. shell .. "toggle screenshot", "Tools: More screenshots")
+run(mod .. " + SHIFT + T", "[ -x ~/.local/bin/rice-shell ] && exec " .. blood .. "shot text || " .. scripts .. "screenshot text", "Tools: Copy text from the screen")
 
 run(mod .. " + Escape",         "loginctl lock-session",     "Session: Lock")
-run(mod .. " + SHIFT + Escape", shell .. "toggle dashboard", "Session: Log off, reboot, power off")
+run(mod .. " + SHIFT + Escape", blood .. "quick || " .. shell .. "toggle dashboard", "Session: Log off, reboot, power off")
 
 act(mod .. " + Q", hl.dsp.window.close(),                                "Windows: Close")
 act(mod .. " + F", hl.dsp.window.fullscreen(),                           "Windows: Fullscreen")
