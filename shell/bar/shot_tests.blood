@@ -1,0 +1,45 @@
+namespace bar
+
+test "languages for reading text" {
+    assert ocr_languages("List of available languages in \"/usr/share/tessdata/\" (3):\ndeu\neng\nosd\n") == "deu+eng"
+    assert ocr_languages("") == "eng"
+    assert ocr_languages("List of available languages (1):\nosd\n") == "eng"
+}
+
+test "read text loses its empty end" {
+    assert trim_text("a\n\nb\n\n\u{c}") == "a\n\nb"
+    assert trim_text("  \n \n\u{c}") == ""
+}
+
+test "a picture never takes another one's name" {
+    provide { std.sys.Host } {
+        let d = std.r#test.TempDir.with_prefix("rice-shot-")?
+        defer { d.close() catch { std.sys.IoError { .. } => () } }
+        assert shot_file(d.path(), "S") == "${d.path()}/S.png"
+        std.sys.write_text("${d.path()}/S.png", "x")?
+        assert shot_file(d.path(), "S") == "${d.path()}/S-2.png"
+        std.sys.write_text("${d.path()}/S-2.png", "x")?
+        assert shot_file(d.path(), "S") == "${d.path()}/S-3.png"
+    }
+}
+
+test "the five ways" {
+    for word in ["copy", "edit", "text", "save", "screen"] { assert shot_mode(word).is_some() }
+    assert shot_mode("annotate").is_none() && shot_mode("").is_none()
+}
+
+test "choosing in the panel" {
+    let s = Shots.new(Look.fallback())
+    s.press(.Up)
+    assert s.chosen == 4
+    s.press(.Down)
+    s.press(.Down)
+    s.press(.Enter)
+    assert s.picked == .Some("edit") && s.closing
+    let t = Shots.new(Look.fallback())
+    t.press(.Pick { at: 4 })
+    assert t.picked == .Some("screen")
+    let u = Shots.new(Look.fallback())
+    u.press(.Escape)
+    assert u.picked.is_none() && u.closing
+}

@@ -1,24 +1,24 @@
 /// The panels. One at a time is open; each is one more window in the loop of main.blood.
 namespace bar
 
-pub linear struct Panel { launcher: LauncherRun, quick: QuickRun, clips: ClipsRun }
+pub linear struct Panel { launcher: LauncherRun, quick: QuickRun, clips: ClipsRun, shots: ShotsRun }
 
 /// `icon`, `calculator` and `pictures` are this program's own commands.
 pub fn Panel.new(move icon: Vec<str>, move calculator: Vec<str>, move pictures: Vec<str>) -> Panel needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
-    Panel { launcher: LauncherRun.new(icon, calculator), quick: QuickRun.new(), clips: ClipsRun.new(pictures) }
+    Panel { launcher: LauncherRun.new(icon, calculator), quick: QuickRun.new(), clips: ClipsRun.new(pictures), shots: ShotsRun.new() }
 }
 
-pub fn Panel.is_open(p: Panel) -> bool { p.launcher.is_open() || p.quick.is_open() || p.clips.is_open() }
+pub fn Panel.is_open(p: Panel) -> bool { p.launcher.is_open() || p.quick.is_open() || p.clips.is_open() || p.shots.is_open() }
 
 /// Carries out an order. False if that was not possible.
 pub fn Panel.order(mut p: Panel, ask: Ask, look: Look) -> bool needs { ui.WindowHost, ui.WaylandHost, std.sys.Host } {
     match ask {
-        .Launcher { files } => { p.quick.shut(); p.clips.shut(); p.launcher.toggle(files, look) }
-        .Quick => { p.launcher.shut(); p.clips.shut(); p.quick.toggle(look) }
+        .Launcher { files } => { p.quick.shut(); p.clips.shut(); p.shots.shut(); p.launcher.toggle(files, look) }
+        .Quick => { p.launcher.shut(); p.clips.shut(); p.shots.shut(); p.quick.toggle(look) }
         .Night => { p.quick.switch_night(); true }
         .Output => { p.quick.cycle_output(); true }
-        .Clipboard => { p.launcher.shut(); p.quick.shut(); p.clips.toggle(look) }
-        .Shots => { p.launcher.shut(); p.quick.shut(); p.clips.shut(); false }
+        .Clipboard => { p.launcher.shut(); p.quick.shut(); p.shots.shut(); p.clips.toggle(look) }
+        .Shots => { p.launcher.shut(); p.quick.shut(); p.clips.shut(); p.shots.toggle(look) }
     }
 }
 
@@ -26,6 +26,7 @@ pub fn Panel.order(mut p: Panel, ask: Ask, look: Look) -> bool needs { ui.Window
 pub fn Panel.show(mut p: Panel, shown: Shown, look: Look) needs { ui.WindowHost, ui.WaylandHost, std.sys.Host } {
     p.launcher.shut()
     p.clips.shut()
+    p.shots.shut()
     let _ = p.quick.show(look, shown)
 }
 
@@ -36,12 +37,14 @@ pub fn Panel.heard(mut p: Panel, part: Part) needs { std.sys.Process, std.sys.Cl
 pub fn Panel.round(mut p: Panel, look: Look) -> Vec<Part> needs { ui.WindowHost, std.sys.Host } {
     p.launcher.round(look)
     p.clips.round(look)
+    p.shots.round(look)
     p.quick.round(look)
 }
 
 pub fn Panel.close(move p: Panel) needs { ui.WindowHost, std.sys.Process } {
-    let Panel { launcher, quick, clips } = move p
+    let Panel { launcher, quick, clips, shots } = move p
     launcher.close()
     quick.close()
     clips.close()
+    shots.close()
 }

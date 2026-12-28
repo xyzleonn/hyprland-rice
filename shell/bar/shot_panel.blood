@@ -1,0 +1,113 @@
+/// The panel with the five kinds of screenshot.
+namespace bar
+
+/// Starts the shot on its own, a moment later, so that the panel is not in the picture.
+/// `$$PPID` is this shell, whose program is the one to run.
+const SHOT_LATER: str = "e=$$(readlink \"/proc/$$PPID/exe\") || exit 1; setsid -f sh -c 'sleep 0.2; exec \"$$0\" shot \"$$1\"' \"$$e\" \"$$1\""
+
+@derive(Eq)
+pub enum ShotTap {
+    Begin
+    Up
+    Down
+    Enter
+    Escape
+    Pick { at: u64 }
+    Nothing
+}
+
+const SHOT_WORDS: [str; 5] = ["copy", "edit", "text", "save", "screen"]
+const SHOT_NAMES: [str; 5] = ["Copy an area", "Draw on an area", "Copy the text in an area", "Save an area", "Save the screen"]
+
+pub struct Shots { look: Look, chosen: u64, picked: Option<str>, closing: bool }
+
+pub fn Shots.new(look: Look) -> Shots { Shots { look: look, chosen: 0, picked: .None, closing: false } }
+
+pub fn Shots.press(mut s: Shots, tap: ShotTap) {
+    match tap {
+        .Up => s.chosen = (s.chosen + 4) % 5
+        .Down => s.chosen = (s.chosen + 1) % 5
+        .Enter => { s.picked = .Some(SHOT_WORDS[s.chosen].clone()); s.closing = true }
+        .Pick { at } => { if at < 5 { s.picked = .Some(SHOT_WORDS[at].clone()); s.closing = true } }
+        .Escape => s.closing = true
+        .Begin => ()
+        .Nothing => ()
+    }
+}
+
+pub fn draw_shots(s: Shots, mut v: ui.View<ShotTap>) {
+    let no = ui.Mods {}
+    v.key(ui.KeyIn.F { n: 24 }, no, .Begin)
+    v.key(.Up, no, .Up)
+    v.key(.Down, no, .Down)
+    v.key(.Tab, no, .Down)
+    v.key(.Tab, ui.Mods { shift: true }, .Up)
+    v.key(.Enter, no, .Enter)
+    v.key(.Escape, no, .Escape)
+    for at in 0..5u64 { v.key(ui.KeyIn.Char { ch: 49 + at.to_u32() }, no, .Pick { at: at }) }
+
+    let l = s.look
+    let panel = v.style(ui.Style { bg: .Some(l.surface.with_alpha(0.92)), radius: 18.0, border: .Some(l.raised), border_w: 1.0 })
+    v.stack("all", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        v.col("ground", ui.Box { w: .Fill, h: .Fill }) { mut v => v.on_click(.Escape) }
+        v.col("place", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
+            v.on_click(.Escape)
+            v.col("panel", ui.Box { w: .Fixed(360.0), h: .Hug, pad: ui.Insets.xy(8.0, 8.0), style: panel }) { mut v =>
+                v.on_click(.Nothing)
+                for at in 0..5u64 {
+                    let here = at == s.chosen
+                    let ink = if here { l.ink } else { l.text }
+                    let row = v.style(ui.Style { radius: 10.0, bg: if here { .Some(l.primary) } else { .None }, hover_bg: if here { .Some(l.primary) } else { .Some(l.raised) } })
+                    let words = v.style(ui.Style { color: .Some(ink), font: text_font(), text_align: .Some(.Left) })
+                    let less = v.style(ui.Style { color: .Some(if here { l.ink.with_alpha(0.9) } else { l.muted }), font: small_font(), text_align: .Some(.Right) })
+                    v.row("row$at", ui.Box { h: .Fixed(44.0), align: .Center, gap: 12.0, pad: ui.Insets.xy(12.0, 0.0), style: row }) { mut v =>
+                        v.on_click(.Pick { at: at })
+                        v.text_box("name", SHOT_NAMES[at].clone(), .Fill, .Fixed(22.0), words)
+                        v.text_box("key", "${at + 1}", .Fixed(20.0), .Fixed(18.0), less)
+                    }
+                }
+            }
+        }
+    }
+}
+
+impl ui.App<ShotTap> for Shots {
+    fn draw(s: Shots, mut v: ui.View<ShotTap>) { draw_shots(s, mut v) }
+    fn on(mut s: Shots, msg: ShotTap, mut cmds: ui.Cmds<ShotTap>) { s.press(msg) }
+}
+
+pub linear struct ShotsRun { open: Option<Sheet<Shots, ShotTap>> }
+
+pub fn ShotsRun.new() -> ShotsRun { ShotsRun { open: .None } }
+
+pub fn ShotsRun.is_open(r: ShotsRun) -> bool { r.open is .Some(_) }
+
+pub fn ShotsRun.toggle(mut r: ShotsRun, look: Look) -> bool needs { ui.WindowHost, ui.WaylandHost } {
+    if r.is_open() { r.shut(); return true }
+    let app = Shots.new(look)
+    let .Some(sheet) = open_sheet("rice-shots", move app) else { return false }
+    r.open = .Some(sheet)
+    true
+}
+
+pub fn ShotsRun.shut(mut r: ShotsRun) needs { ui.WindowHost } {
+    if std.mem.take(mut r.open) is .Some(s) { let gone = s; gone.win.close() }
+}
+
+/// One turn of the loop.
+pub fn ShotsRun.round(mut r: ShotsRun, look: Look) needs { ui.WindowHost, std.sys.Host } {
+    let .Some(open) = std.mem.take(mut r.open) else { return }
+    let s = open
+    if s.app.look != look { s.app.look = look; s.scene.invalidate() }
+    let alive = s.round(10)
+    let picked = std.mem.take(mut s.app.picked)
+    let closing = !alive || s.app.closing
+    r.open = .Some(s)
+    if closing { r.shut() }
+    if picked is .Some(mode) { launch(["sh", "-c", SHOT_LATER, "sh", mode.clone()]) }
+}
+
+pub fn ShotsRun.close(move r: ShotsRun) needs { ui.WindowHost } {
+    r.shut()
+    let ShotsRun { .. } = move r
+}

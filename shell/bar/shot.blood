@@ -1,0 +1,153 @@
+/// `rice-shell shot MODE`: one screenshot, then it ends. It may wait, the shell does not run here.
+/// Pictures go from one program to the next through this one, so none is left lying around.
+namespace bar
+
+const SHOT_MAX: u64 = 200_000_000
+
+pub fn shot_mode(word: str) -> Option<str> {
+    for m in ["copy", "edit", "text", "save", "screen"] { if word == m { return .Some(word.clone()) } }
+    .None
+}
+
+/// What `tesseract --list-langs` says, as its `-l` wants it.
+pub fn ocr_languages(listed: str) -> str {
+    let names: Vec<str> = []
+    let lines = listed.lines()
+    for i in 1..lines.len() {
+        let l = lines[i].trim().clone()
+        if !l.is_empty() && l != "osd" { names.push(l) }
+    }
+    if names.is_empty() { "eng" } else { std.text.join(names, "+") }
+}
+
+/// Without the empty lines and the page break at the end.
+pub fn trim_text(text: str) -> str {
+    let end = text.len()
+    while end > 0 {
+        let b = text.byte(end - 1)
+        if b != '\n' && b != '\r' && b != ' ' && b != '\t' && b != 12 { break }
+        end -= 1
+    }
+    text[0..end].clone()
+}
+
+/// A path for a new picture: a second one in the same second does not overwrite the first.
+pub fn shot_file(dir: str, stamp: str) -> str needs { std.sys.Fs } {
+    let path = "$dir/$stamp.png"
+    let n: u64 = 1
+    loop {
+        let there = std.sys.Fs.exists(path) catch { std.sys.IoError { .. } => false }
+        if !there { return path }
+        n += 1
+        path = "$dir/$stamp-$n.png"
+    }
+}
+
+fn shot_say(title: str, body: str) needs { std.sys.Process } {
+    let cmd = std.sys.command("notify-send")
+    for w in ["-a", "Screenshot", "-i", "applets-screenshooter", title.clone(), body.clone()] { cmd.args.push(w.clone()) }
+    let _ = try std.sys.run_bytes(cmd, 1024)
+}
+
+/// Runs a program and takes what it says. `.None` if it cannot run or ends badly.
+fn said_by(words: Vec<str>) -> Option<Vec<u8>> needs { std.sys.Process } {
+    let cmd = std.sys.command(words[0])
+    for i in 1..words.len() { cmd.args.push(words[i].clone()) }
+    let out = std.sys.run_bytes(cmd, SHOT_MAX) catch { std.sys.IoError { .. } => return .None }
+    if out.truncated || out.status != (std.sys.Exit.Code { code: 0 }) { return .None }
+    .Some(out.stdout.clone())
+}
+
+/// Runs a program with `input` on its standard input and waits for it to end well.
+/// What it prints is collected if `got` is wanted; `wl-copy` stays behind and must not hold a pipe.
+fn hand_to(words: Vec<str>, input: [u8], wanted: bool, mut got: std.bytes.Bytes) -> bool needs { std.sys.Process } {
+    let cmd = std.sys.command(words[0])
+    for i in 1..words.len() { cmd.args.push(words[i].clone()) }
+    let out: std.sys.Stream = if wanted { .Capture } else { .Null }
+    let child = std.sys.spawn_io(cmd, std.sys.SpawnOptions { stdin: .Pipe, stdout: out, stderr: .Null, own_group: false, reset_sigpipe: true }) catch { std.sys.IoError { .. } => return false }
+    // a program that ends early says so with its status
+    let _ = try child.write_all(input)
+    child.close_stdin()
+    if wanted {
+        loop {
+            let n = child.read_stdout_some(mut got) catch { std.sys.IoError { .. } => break }
+            if n == 0 || got.len() > SHOT_MAX { break }
+        }
+    }
+    let end = child.wait() catch { std.sys.IoError { .. } => return false }
+    end == std.sys.Exit.Code { code: 0 }
+}
+
+fn pictures_dir() -> str needs { std.sys.Env, std.sys.Fs } {
+    let dir = "${std.sys.Env.var("HOME") ?? ""}/Pictures/Screenshots"
+    let _ = try std.sys.Fs.make_dir_all(dir)
+    dir
+}
+
+fn stamp_now() -> str needs { std.sys.Clock } {
+    match try std.time.local(std.sys.Clock.wall()) {
+        .Ok(t) => std.time.format_civil(t, "%Y-%m-%d_%H-%M-%S")
+        .Err(_) => "screenshot"
+    }
+}
+
+/// The monitor that has the focus, as Hyprland names it.
+fn focused_output() -> Option<str> needs { std.sys.Env, std.sys.Unix, std.sys.Net, std.sys.Clock } {
+    let said = request("j/monitors") catch { std.sys.IoError { .. } => return .None }
+    let monitors = read_monitors(said, "[]", "[]", read_order("{}")) catch { std.json.Bad { .. } => return .None }
+    for m in monitors { if m.focused { return .Some(m.name.clone()) } }
+    .None
+}
+
+fn failed() -> u8 needs { std.sys.Process } {
+    shot_say("Screenshot failed", "Is grim installed?")
+    1
+}
+
+/// Exit status 0 also when the area was given up with Escape.
+fn run_shot(mode: str) -> u8 needs { std.sys.Host } {
+    let file = shot_file(pictures_dir(), stamp_now())
+    if mode == "screen" {
+        let words: Vec<str> = ["grim"]
+        if focused_output() is .Some(o) { words.push("-o"); words.push(o.clone()) }
+        words.push(file.clone())
+        if said_by(words).is_none() { return failed() }
+        shot_say("Saved", file)
+        return 0
+    }
+    let .Some(area) = said_by(["slurp", "-d"]) else { return 0 }
+    let where = lossy(area.view_of()).trim().clone()
+    if where.is_empty() { return 0 }
+    std.sys.Clock.sleep(std.time.millis(100)) // until the frame of slurp is gone
+    if mode == "save" {
+        if said_by(["grim", "-g", where.clone(), file.clone()]).is_none() { return failed() }
+        shot_say("Saved", file)
+        return 0
+    }
+    let .Some(picture) = said_by(["grim", "-g", where.clone(), "-"]) else { return failed() }
+    let nothing = std.bytes.Bytes.new()
+    if mode == "copy" {
+        if !hand_to(["wl-copy", "--type", "image/png"], picture.view_of(), false, mut nothing) { return failed() }
+        shot_say("Copied", "The picture is in the clipboard.")
+        return 0
+    }
+    if mode == "edit" {
+        if !hand_to(["satty", "--filename", "-", "--output-filename", file, "--copy-command", "wl-copy", "--early-exit"], picture.view_of(), false, mut nothing) {
+            shot_say("Screenshot failed", "Is satty installed?")
+            return 1
+        }
+        return 0
+    }
+    let listed = said_by(["tesseract", "--list-langs"]) ?? []
+    let read = std.bytes.Bytes.new()
+    // larger letters read better
+    if !hand_to(["tesseract", "-", "-", "-l", ocr_languages(lossy(listed.view_of())), "--dpi", "150"], picture.view_of(), true, mut read) {
+        shot_say("Screenshot failed", "Is tesseract installed?")
+        return 1
+    }
+    let text = trim_text(lossy(read.view_of()))
+    if text.is_empty() { shot_say("No text found", "Try a larger area."); return 0 }
+    if !hand_to(["wl-copy"], std.bytes.of_str(text).view_of(), false, mut nothing) { return failed() }
+    shot_say("Text copied", short(text, 120))
+    0
+}
