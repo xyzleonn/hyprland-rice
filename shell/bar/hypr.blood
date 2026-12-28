@@ -1,9 +1,10 @@
 /// What Hyprland says: monitors, workspaces, titles, and the events that announce changes.
 namespace bar
 
-@derive(Copy)
+@derive(Copy, Eq)
 pub struct Space { id: i64, n: i64, active: bool, windows: i64 }
 
+@derive(Eq)
 pub struct Monitor { id: i64, name: str, focused: bool, title: str, spaces: Vec<Space> }
 
 /// How much has to be read again.
@@ -165,4 +166,37 @@ pub fn request(command: str) -> str needs { std.sys.Env, std.sys.Unix, std.sys.N
     let into = std.bytes.Bytes.new()
     while std.sys.Net.recv(fd, mut into)? > 0 {}
     into.to_str()?
+}
+
+@derive(std.Json)
+struct RawLayer { r#namespace: str = "", pid: i64 = 0 }
+@derive(std.Json)
+struct RawLevels { levels: std.Map<str, Vec<RawLayer>> }
+
+/// The monitor that shows the layer window `name` of process `pid`, from the answer to `j/layers`.
+pub fn layer_monitor(layers: str, name: str, pid: i64) -> Option<str> {
+    let all = std.json.decode<std.Map<str, RawLevels>>(layers) catch { std.json.Bad { .. } => return .None }
+    for monitor in all.keys_view() {
+        let .Some(m) = all.get_view(monitor) else { continue }
+        for level in m.levels.keys_view() {
+            let .Some(list) = m.levels.get_view(level) else { continue }
+            for i in 0..list.len() { if list[i].r#namespace == name && list[i].pid == pid { return .Some(monitor.clone()) } }
+        }
+    }
+    .None
+}
+
+/// Whole lines out of what has arrived. The rest stays in `into`.
+pub fn take_lines(mut into: std.bytes.Bytes) -> Vec<str> {
+    let all = into.view_of()
+    let end = all.len()
+    while end > 0 && all[end - 1] != 10u8 { end -= 1 }
+    if end == 0 { return [] }
+    let text = std.text.from_utf8_slice(all[0..end]) catch { Malformed { .. } => "" }
+    let rest = std.bytes.Bytes.new()
+    rest.push_bytes(all[end..all.len()])
+    into = rest
+    let out: Vec<str> = []
+    for l in text.lines() { out.push(l.clone()) }
+    out
 }

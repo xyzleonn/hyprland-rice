@@ -11,6 +11,7 @@ const GAP: f32 = 14.0
 pub const TEXT_FACE: u8 = ui.FACE_USER
 pub const ICON_FACE: u8 = ui.FACE_USER + 1
 
+@derive(Eq)
 pub struct Model { monitor: Monitor, look: Look, status: Status, clock: str }
 
 @derive(Copy, Eq)

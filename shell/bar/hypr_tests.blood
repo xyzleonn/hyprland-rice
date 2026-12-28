@@ -112,3 +112,21 @@ test "requests for a click on a workspace" {
     assert c[1] == "dispatch hl.dsp.focus({ workspace = 6, on_current_monitor = true })"
     assert focus_commands("a\"b\\", 1)[0] == "dispatch hl.dsp.focus({ monitor = \"a\\\"b\\\\\" })"
 }
+
+test "the monitor of a layer window" {
+    let l = "{\"DP-1\":{\"levels\":{\"0\":[],\"2\":[{\"address\":\"0x1\",\"x\":0,\"namespace\":\"rice-bar-1\",\"pid\":5}]}},\"DP-2\":{\"levels\":{\"2\":[{\"namespace\":\"rice-bar-1\",\"pid\":7}]}}}"
+    assert layer_monitor(l, "rice-bar-1", 7) == Option.Some("DP-2")
+    assert layer_monitor(l, "rice-bar-1", 5) == Option.Some("DP-1")
+    assert layer_monitor(l, "rice-bar-2", 7) is .None
+    assert layer_monitor("", "rice-bar-2", 7) is .None
+}
+
+test "lines that arrive in pieces" {
+    let b = std.bytes.Bytes.new()
+    b.push_str("one>>1\ntw")
+    assert take_lines(mut b) == ["one>>1"]
+    assert take_lines(mut b).len() == 0
+    b.push_str("o>>2\nthree\n")
+    assert take_lines(mut b) == ["two>>2", "three"]
+    assert b.len() == 0
+}

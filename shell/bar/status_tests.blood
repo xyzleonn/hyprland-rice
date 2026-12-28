@@ -102,3 +102,16 @@ test "a watcher reports lines and starts again" {
         for _ in 0..5u64 { assert !gone.changed() }
     }
 }
+
+test "an action does not wait and reads the sound afterwards" {
+    provide { std.sys.Host } {
+        let t = Tools.new(fake(["echo", "Volume: 0.33"]))
+        defer { t.close() }
+        let s = Status {}
+        assert t.act(["sleep", "0.2"])
+        assert !t.act(["sleep", "0.2"])
+        for _ in 0..30u64 { let _ = t.collect(mut s); std.sys.Clock.sleep(std.time.millis(20)) }
+        assert s.sound == Option.Some(Sound { percent: 33, muted: false })
+        assert t.act(["true"])
+    }
+}

@@ -32,6 +32,7 @@ pub enum Part {
     Sound
     Net
     Bluetooth
+    Action   // changes something, says nothing
 }
 
 /// `Volume: 0.45 [MUTED]`
@@ -169,7 +170,20 @@ pub fn Tools.ask(mut t: Tools, part: Part) needs { std.sys.Process, std.sys.Cloc
         .Sound => t.commands.sound.clone()
         .Net => t.commands.net.clone()
         .Bluetooth => t.commands.bluetooth.clone()
+        .Action => return
     }
+    t.begin(part, words)
+}
+
+/// Runs a command that changes something, for example the volume. Afterwards the sound is read again.
+/// False if the last one is still running.
+pub fn Tools.act(mut t: Tools, words: Vec<str>) -> bool needs { std.sys.Process, std.sys.Clock } {
+    for j in t.jobs.view_linear() { if j.part == .Action { return false } }
+    t.begin(.Action, words)
+    true
+}
+
+fn Tools.begin(mut t: Tools, part: Part, words: Vec<str>) needs { std.sys.Process, std.sys.Clock } {
     let child = start(words) catch { std.sys.IoError { .. } => { t.failed.push(part); return } }
     t.jobs.push_linear(Job { part: part, child: child, since: std.sys.Clock.now(), text: std.bytes.Bytes.new() })
 }
@@ -179,6 +193,7 @@ fn put(mut s: Status, part: Part, text: str) -> bool {
         .Sound => { let v = parse_sound(text); if s.sound == v { return false }; s.sound = v }
         .Net => { let v = parse_net(text); if s.net == v { return false }; s.net = v }
         .Bluetooth => { let v = parse_bluetooth(text); if s.bluetooth == v { return false }; s.bluetooth = v }
+        .Action => return false
     }
     true
 }
@@ -195,6 +210,7 @@ pub fn Tools.collect(mut t: Tools, mut s: Status) -> bool needs { std.sys.Proces
         if more && now - job.since < PATIENCE { left.push_linear(move job); continue }
         let Job { part, child, since: _, text } = move job
         child.abort()
+        if part == .Action && !t.again.contains(.Sound) { t.again.push(.Sound) }
         let answer = if more { "" } else { text.to_str() catch { Malformed { .. } => "" } }
         if put(mut s, part, answer) { different = true }
     }
