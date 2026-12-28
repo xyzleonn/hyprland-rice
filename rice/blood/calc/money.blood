@@ -1,0 +1,117 @@
+namespace calc
+
+fn money(name: str) -> Option<str> {
+    let code = match name {
+        "€" | "euro" | "euros" => "EUR",
+        "$$" | "dollar" | "dollars" => "USD",
+        "£" | "pfund sterling" => "GBP",
+        "¥" | "yen" => "JPY",
+        "franken" => "CHF",
+        "zloty" => "PLN",
+        _ => std.text.upper(name),
+    }
+    let codes = " EUR USD JPY CZK DKK GBP HUF PLN RON SEK CHF ISK NOK TRY AUD BRL CAD CNY HKD IDR ILS INR KRW MXN MYR NZD PHP SGD THB ZAR "
+    if code.len() == 3 && codes.contains(" $code ") { .Some(code) } else { .None }
+}
+
+struct Rates {
+    day: str,
+    got: f64,
+    rates: Map<str, f64>,
+}
+
+fn rates_path() -> str needs { std.sys.Env } {
+    let cache = std.sys.Env.var_non_empty("XDG_CACHE_HOME") ?? std.path.join(std.sys.Env.var("HOME") ?? "", ".cache")
+    std.path.join(cache, "rice/rates.json")
+}
+
+fn codes() -> Vec<str> { "EUR USD JPY CZK DKK GBP HUF PLN RON SEK CHF ISK NOK TRY AUD BRL CAD CNY HKD IDR ILS INR KRW MXN MYR NZD PHP SGD THB ZAR".split(" ").map { c => c.clone() } }
+
+fn parse_rates(text: str) -> Rates fails { std.json.Bad } {
+    let bytes = std.bytes.of_str(text)
+    let doc = std.json.Cursor.new(bytes)
+    let rates: Map<str, f64> = Map.new()
+    let inner = doc.field("rates")?
+    for code in codes() {
+        if inner.opt_f64(code)? is .Some(rate) { rates.insert(code.clone(), rate) }
+    }
+    Rates { day: doc.field("day")?.as_str()?, got: doc.f64_or("got", 0.0)?, rates: rates }
+}
+
+fn saved_rates(path: str) -> Option<Rates> needs { std.sys.Fs } {
+    let text = std.sys.Fs.read_text(path) catch { _ => return .None }
+    let parsed = try { parse_rates(text)? }
+    parsed.ok()
+}
+
+fn quoted(part: str) -> str { part.replace("\"", "'") }
+
+/// The value of name='...' at the start of `part`.
+fn attribute(part: str) -> str {
+    let pieces = part.split("'")
+    if pieces.len() > 1 { pieces[1].clone() } else { "" }
+}
+
+/// The ECB file: <Cube time='2026-12-24'><Cube currency='USD' rate='1.25'/>...
+fn read_ecb(text: str, got: f64) -> Option<Rates> {
+    let xml = quoted(text)
+    let times = xml.split("time=")
+    if times.len() < 2 { return .None }
+    let day = attribute(times[1].clone())
+    let rates: Map<str, f64> = Map.new()
+    let parts = xml.split("currency=")
+    for i in 1..parts.len() {
+        let part = parts[i].clone()
+        let code = attribute(part)
+        let after = part.split("rate=")
+        if code.len() != 3 || after.len() < 2 { continue }
+        let rate = std.num.parse_f64(attribute(after[1].clone())) catch { _ => continue }
+        rates.insert(code, rate)
+    }
+    if rates.len() == 0 || day.is_empty() { return .None }
+    rates.insert("EUR", 1.0)
+    .Some(Rates { day: day, got: got, rates: rates })
+}
+
+fn saved_text(r: Rates) -> str {
+    let out = std.bytes.Bytes.new()
+    out.push_str("{\"day\": ")
+    std.json.push_str(mut out, r.day)
+    let got = r.got
+    out.push_str(", \"got\": $got, \"rates\": {")
+    let first = true
+    for code in codes() {
+        if r.rates.lookup(code) is .Some(rate) {
+            if !first { out.push_str(", ") }
+            first = false
+            std.json.push_str(mut out, code)
+            out.push_str(": $rate")
+        }
+    }
+    out.push_str("}}")
+    out.to_str() catch { _ => "" }
+}
+
+fn fetch_rates(path: str) -> Option<Rates> needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    let url = std.sys.Env.var("RICE_RATES_URL") ?? "https://www.ecb.europa.eu/stats/eurofxref/eurofxref-daily.xml"
+    let curl = std.sys.command("curl")
+    for a in ["-fsSL", "--max-time", "6", "--max-filesize", "200000", "--", url.clone()] { curl.args.push(a.clone()) }
+    let done = std.sys.Process.run(curl) catch { _ => return .None }
+    let now = seconds_now()
+    let new = read_ecb(done.stdout, now)
+    if new is .Some(r) {
+        try {
+            std.sys.Fs.make_dir_all(std.path.parent(path)?)?
+            let part = path.clone()
+            let stamp = std.time.wall_ns()
+            part.push(".$stamp")
+            std.sys.write_text(part, saved_text(r))?
+            std.sys.Fs.rename(part, path)?
+        } catch {
+            _ => return .None,
+        }
+    }
+    new
+}
+
+fn seconds_now() -> f64 needs { std.sys.Clock } { std.time.wall_ns().to_f64() / 1e9 }

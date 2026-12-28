@@ -1,0 +1,376 @@
+namespace calc
+
+/// A pattern that has to match the whole text.
+fn re(pattern: str) -> regex.Matcher fails { No } {
+    let anchored = "^(?:"
+    anchored.push(pattern)
+    anchored.push(")$$")
+    regex.Matcher.compile(anchored, .{}) catch { _ => fail No {} }
+}
+
+fn floor_mod(a: i64, b: i64) -> i64 {
+    let r = a % b
+    if r < 0 { r + b } else { r }
+}
+
+fn floor_div(a: i64, b: i64) -> i64 { (a - floor_mod(a, b)) / b }
+
+fn group(c: regex.Captures, text: str, i: u64) -> str { c.text(text, i) ?? "" }
+
+fn number_of(text: str) -> i64 fails { No } {
+    std.num.parse_i64(text) catch { _ => fail No {} }
+}
+
+fn month_name() -> str { r"(?:jan(?:uary|uar)?|feb(?:ruary|ruar)?|mar(?:ch)?|märz?|apr(?:il)?|may|mai|june?|juni|july?|juli|aug(?:ust)?|sept?(?:ember)?|o[ck]t(?:ober)?|nov(?:ember)?|de[cz](?:ember)?)" }
+
+fn day_pattern() -> str {
+    let m = month_name()
+    let days = r"today|heute|tomorrow|morgen|yesterday|gestern|[0-9]{4}-[0-9][0-9]?-[0-9][0-9]?|[0-9][0-9]?\.[0-9][0-9]?\.(?:[0-9]{4}|[0-9][0-9])?|[0-9][0-9]?\.? "
+    let out = days.clone()
+    out.push(m)
+    out.push(r"\.?(?: [0-9]{4})?|")
+    out.push(m)
+    out.push(r"\.? [0-9][0-9]?(?:,? [0-9]{4})?")
+    out
+}
+
+fn span_pattern() -> str { r"([0-9]{1,5}) (days?|tagen?|weeks?|wochen?|months?|monaten?|years?|jahren?)" }
+
+/// Places that have no time zone of their own name.
+fn place_zone(place: str) -> Option<str> {
+    match place {
+        "san francisco" | "seattle" | "las vegas" | "california" => .Some("America/Los_Angeles"),
+        "boston" | "washington" | "miami" | "atlanta" | "nyc" => .Some("America/New_York"),
+        "texas" | "austin" | "dallas" | "houston" => .Some("America/Chicago"),
+        "montreal" => .Some("America/Toronto"),
+        "beijing" | "peking" | "china" | "shenzhen" => .Some("Asia/Shanghai"),
+        "delhi" | "mumbai" | "bangalore" | "india" | "indien" => .Some("Asia/Kolkata"),
+        "osaka" | "tokio" | "japan" => .Some("Asia/Tokyo"),
+        "korea" => .Some("Asia/Seoul"),
+        "singapur" => .Some("Asia/Singapore"),
+        "bali" => .Some("Asia/Makassar"),
+        "abu dhabi" => .Some("Asia/Dubai"),
+        "germany" | "deutschland" | "hamburg" | "munich" | "münchen" | "cologne" | "köln" => .Some("Europe/Berlin"),
+        "uk" | "england" => .Some("Europe/London"),
+        "wien" => .Some("Europe/Vienna"),
+        "zürich" | "geneva" => .Some("Europe/Zurich"),
+        "barcelona" => .Some("Europe/Madrid"),
+        "milan" => .Some("Europe/Rome"),
+        "athen" => .Some("Europe/Athens"),
+        "kiew" => .Some("Europe/Kyiv"),
+        "moskau" => .Some("Europe/Moscow"),
+        "lissabon" => .Some("Europe/Lisbon"),
+        "warschau" => .Some("Europe/Warsaw"),
+        "prag" => .Some("Europe/Prague"),
+        "kairo" => .Some("Africa/Cairo"),
+        "utc" | "gmt" => .Some("UTC"),
+        _ => .None,
+    }
+}
+
+const ZONEINFO: str = "/usr/share/zoneinfo"
+
+fn load_zone(name: str) -> Option<time.TimeZone> needs { std.sys.Fs } {
+    if name == "UTC" || name == "UTC0" || name.is_empty() { return .Some(time.TimeZone.utc()) }
+    let path = if name.starts_with("/") { name.clone() } else { std.path.join(ZONEINFO, name) }
+    let bytes = std.sys.Fs.read(path) catch { _ => return .None }
+    let parsed = try { time.TimeZone.parse(bytes)? }
+    parsed.ok()
+}
+
+/// The zone of this computer: TZ if it is set, else /etc/localtime.
+fn local_zone() -> time.TimeZone needs { std.sys.Env, std.sys.Fs } {
+    let name = match std.sys.Env.var("TZ") {
+        .Some(tz) => if tz.starts_with(":") { "${tz[1..tz.len()]}" } else { tz.clone() },
+        .None => "/etc/localtime",
+    }
+    load_zone(name) ?? time.TimeZone.utc()
+}
+
+/// The shortest zone name whose last part is the place.
+fn find_zone(place: str) -> Option<time.TimeZone> needs { std.sys.Fs } {
+    if place_zone(place) is .Some(name) { return load_zone(name) }
+    let wanted = place.replace(" ", "_")
+    let entries = std.fs_ops.walk_dir(ZONEINFO) catch { _ => return .None }
+    let best = ""
+    for entry in entries {
+        let path: str = entry.path.clone()
+        let name: str = if path.starts_with("$ZONEINFO/") { "${path[ZONEINFO.len() + 1..path.len()]}" } else { path }
+        if name.starts_with("posix") || name.starts_with("right/") || name.contains(".") || name == "localtime" || name == "Factory" { continue }
+        let parts = name.split("/")
+        if std.text.lower(parts[parts.len() - 1]) != wanted { continue }
+        if best.is_empty() || name.len() < best.len() || (name.len() == best.len() && name < best) { best = name }
+    }
+    if best.is_empty() { .None } else { load_zone(best) }
+}
+
+/// Seconds since 1970 now.
+fn unix_now() -> i64 needs { std.sys.Clock } { std.time.wall_ns() / 1000000000 }
+
+fn today() -> i64 needs { std.sys.Env, std.sys.Fs, std.sys.Clock } {
+    let now = unix_now()
+    let offset = local_zone().offset_at(now).offset_secs.to_i64()
+    floor_div(now + offset, 86400)
+}
+
+/// Days since 1970 of a date, No if there is no such day.
+fn ordinal(y: i64, m: i64, d: i64) -> i64 fails { No } {
+    if y < 1 || y > 9999 || m < 1 || m > 12 || d < 1 || d > month_length(y, m) { fail No {} }
+    let month = m.to_u8()
+    let number = d.to_u8()
+    if month < 1 || month > 12 || number < 1 || number > 31 { fail No {} }
+    let date = std.time.date(y.to_i32(), month, number) catch { _ => fail No {} }
+    std.time.days_from_civil(date)
+}
+
+fn month_length(y: i64, m: i64) -> i64 {
+    let month = m.to_u8()
+    if month >= 1 && month <= 12 { std.time.days_in_month(y.to_i32(), month).to_i64() } else { 0 }
+}
+
+fn civil(n: i64) -> std.time.Date fails { No } {
+    // years 1 to 9999
+    if n < -719162 || n > 2932896 { fail No {} }
+    std.time.civil_from_days(n)
+}
+
+fn weekday_name(n: i64) -> str {
+    match floor_mod(n + 3, 7) {
+        0 => "Monday",
+        1 => "Tuesday",
+        2 => "Wednesday",
+        3 => "Thursday",
+        4 => "Friday",
+        5 => "Saturday",
+        _ => "Sunday",
+    }
+}
+
+fn long_date(n: i64) -> str fails { No } {
+    let d = civil(n)?
+    let weekday = weekday_name(n)
+    let month = std.time.month_long(d.month)
+    let day = d.day.to_u64()
+    let year = d.year
+    "$weekday $day $month $year"
+}
+
+fn month_number(name: str) -> i64 {
+    let start = ""
+    let count: u64 = 0
+    for c in name.chars() {
+        if count < 3 { std.text.push_scalar(mut start, c) }
+        count += 1
+    }
+    match start {
+        "jan" => 1, "feb" => 2, "mar" | "mär" => 3, "apr" => 4, "may" | "mai" => 5, "jun" => 6,
+        "jul" => 7, "aug" => 8, "sep" => 9, "oct" | "okt" => 10, "nov" => 11, _ => 12,
+    }
+}
+
+/// Without a year the next such day, or with back the last one.
+fn day_of(text: str, back: bool) -> i64 needs { std.sys.Env, std.sys.Fs, std.sys.Clock } fails { No } {
+    let now = today()
+    match text {
+        "today" | "heute" => return now,
+        "tomorrow" | "morgen" => return now + 1,
+        "yesterday" | "gestern" => return now - 1,
+        _ => {},
+    }
+    let y: i64 = 0
+    let m: i64 = 0
+    let d: i64 = 0
+    if re(r"([0-9]{4})-([0-9]+)-([0-9]+)")?.captures(text) is .Some(c) {
+        y = number_of(group(c, text, 1))?
+        m = number_of(group(c, text, 2))?
+        d = number_of(group(c, text, 3))?
+    } else if re(r"([0-9]+)\.([0-9]+)\.([0-9]*)")?.captures(text) is .Some(c) {
+        d = number_of(group(c, text, 1))?
+        m = number_of(group(c, text, 2))?
+        let year = group(c, text, 3)
+        if !year.is_empty() { y = number_of(year)? }
+        if !year.is_empty() && year.len() < 3 { y += 2000 }
+    } else {
+        let numbers = regex.find_all(regex.Matcher.compile("[0-9]+", .{}) catch { _ => fail No {} }, text)
+        let words = regex.Matcher.compile("[a-zä]+", .{}) catch { _ => fail No {} }
+        let first = numbers[0]
+        d = number_of("${text[first.lo..first.hi]}")?
+        if numbers.len() > 1 {
+            let second = numbers[1]
+            y = number_of("${text[second.lo..second.hi]}")?
+        }
+        let .Some(word) = regex.find(words, text) else { fail No {} }
+        m = month_number("${text[word.lo..word.hi]}")
+    }
+    if y != 0 { return ordinal(y, m, d)? }
+    let year = civil(now)?.year.to_i64()
+    for step in 0..9 {
+        let i = step.to_i64()
+        // 29 February is rare
+        let candidate = if back { year - i } else { year + i }
+        let found = try { ordinal(candidate, m, d)? }
+        if found is .Ok(n) {
+            if if back { n <= now } else { n >= now } { return n }
+        }
+    }
+    fail No {}
+}
+
+fn shift(n: i64, count: i64, unit: str) -> i64 fails { No } {
+    if unit.starts_with("d") || unit.starts_with("t") { return n + count }
+    if unit.starts_with("w") { return n + 7 * count }
+    let d = civil(n)?
+    let each: i64 = if unit.starts_with("m") { 1 } else { 12 }
+    let months = d.year.to_i64() * 12 + d.month.to_i64() - 1 + count * each
+    let y = floor_div(months, 12)
+    let m = floor_mod(months, 12) + 1
+    if y < 1 || y > 9999 { fail No {} }
+    let last = month_length(y, m)
+    ordinal(y, m, std.num.min(d.day.to_i64(), last))?
+}
+
+fn two(n: i64) -> str { if n < 10 { "0$n" } else { "$n" } }
+
+/// "san francisco" as "San Francisco", a short name as "UK".
+fn place_name(place: str) -> str {
+    let count: u64 = 0
+    for _ in place.chars() { count += 1 }
+    if count <= 3 { return std.text.upper(place) }
+    let out = ""
+    let start = true
+    for c in place.chars() {
+        let one = ""
+        std.text.push_scalar(mut one, c)
+        let upper = std.text.upper(one)
+        let lower = std.text.lower(one)
+        out.push(if start { upper.clone() } else { lower.clone() })
+        start = upper == lower
+    }
+    out
+}
+
+/// The answer if TEXT is about a date or the time somewhere.
+fn clock(text: str) -> Option<Answer> needs { std.sys.Env, std.sys.Fs, std.sys.Clock } fails { No } {
+    if re(r"(?:(?:time|uhrzeit|zeit)|([0-9][0-9]?)(?::([0-9][0-9]))? ?(am|pm|uhr)?) in ([a-zäöü][a-zäöü .-]+)")?.captures(text) is .Some(c) {
+        return time_in(c, text)?
+    }
+    let day = day_pattern()
+    let span = span_pattern()
+    let pattern = r"(?:days|tage) (?:(until|till|to|bis)|since|seit) (?:zum |dem )?("
+    pattern.push(day)
+    pattern.push(")")
+    if re(pattern)?.captures(text) is .Some(c) {
+        let ahead = !group(c, text, 1).is_empty()
+        let d = day_of(group(c, text, 2), !ahead)?
+        let hint = long_date(d)?
+        return .Some(days_between(today(), d, hint))
+    }
+    let between = "("
+    between.push(day)
+    between.push(") ?(?:to|until|bis|-|–) ?(")
+    between.push(day)
+    between.push(")")
+    if re(between)?.captures(text) is .Some(c) {
+        let a = day_of(group(c, text, 1), false)?
+        let b = day_of(group(c, text, 2), false)?
+        let from = long_date(a)?
+        let to = long_date(b)?
+        return .Some(days_between(a, b, "$from to $to"))
+    }
+    let moved = "("
+    moved.push(day)
+    moved.push(") ?([+-]) ?")
+    moved.push(span)
+    let ahead = "in "
+    ahead.push(span)
+    let ago = span.clone()
+    ago.push(" ago|vor ")
+    ago.push(span)
+    let d: i64 = 0
+    if re(moved)?.captures(text) is .Some(c) {
+        let sign: i64 = if group(c, text, 2) == "+" { 1 } else { -1 }
+        let count = number_of(group(c, text, 3))?
+        d = shift(day_of(group(c, text, 1), false)?, sign * count, group(c, text, 4))?
+    } else if re(ahead)?.captures(text) is .Some(c) {
+        d = shift(today(), number_of(group(c, text, 1))?, group(c, text, 2))?
+    } else if re(ago)?.captures(text) is .Some(c) {
+        let first = group(c, text, 1)
+        let count = if first.is_empty() { group(c, text, 3) } else { first.clone() }
+        let unit = if first.is_empty() { group(c, text, 4) } else { group(c, text, 2) }
+        d = shift(today(), 0 - number_of(count)?, unit)?
+    } else {
+        return .None
+    }
+    let date = civil(d)?
+    let year = date.year
+    let month = two(date.month.to_i64())
+    let number = two(date.day.to_i64())
+    let digits = "$year"
+    while digits.len() < 4 {
+        let padded = "0"
+        padded.push(digits)
+        digits = padded
+    }
+    // ISO week: the one its Thursday is in
+    let thursday = d - floor_mod(d + 3, 7) + 3
+    let week = (thursday - ordinal(civil(thursday)?.year.to_i64(), 1, 1)?) / 7 + 1
+    .Some(Answer { text: long_date(d)?, copy: "$digits-$month-$number", hint: "Week $week" })
+}
+
+fn days_between(a: i64, b: i64, hint: str) -> Answer {
+    let n = (b - a).abs()
+    let s = if n == 1 { "" } else { "s" }
+    let more = hint.clone()
+    if n >= 14 {
+        let weeks = n / 7
+        let rest = n % 7
+        more.push(", $weeks weeks")
+        if rest != 0 { more.push(" and $rest days") }
+    }
+    Answer { text: "$n day$s", copy: "$n", hint: more }
+}
+
+fn time_in(c: regex.Captures, text: str) -> Option<Answer> needs { std.sys.Env, std.sys.Fs, std.sys.Clock } fails { No } {
+    let hours = group(c, text, 1)
+    let minutes = group(c, text, 2)
+    let half = group(c, text, 3)
+    let place = group(c, text, 4)
+    if !hours.is_empty() && minutes.is_empty() && half.is_empty() { return .None }
+    let .Some(there) = find_zone(place) else { return .None }
+    let here = local_zone()
+    let at = unix_now()
+    if !hours.is_empty() {
+        let hour = number_of(hours)?
+        if half == "am" || half == "pm" { hour = hour % 12 + if half == "pm" { 12 } else { 0 } }
+        let minute = if minutes.is_empty() { 0 } else { number_of(minutes)? }
+        if hour > 23 || minute > 59 { fail No {} }
+        let local = today() * 86400 + hour * 3600 + minute * 60
+        let offset = match here.resolve_local(local) {
+            .Unique(z) => z.offset_secs,
+            .Ambiguous { earlier, .. } => earlier.offset_secs,
+            .Gap { before, .. } => before.offset_secs,
+        }
+        at = local - offset.to_i64()
+    }
+    let ours = here.offset_at(at).offset_secs.to_i64()
+    let theirs = there.offset_at(at).offset_secs.to_i64()
+    let local = at + theirs
+    let n = floor_div(local, 86400)
+    let second = floor_mod(local, 86400)
+    let hh = two(second / 3600)
+    let mm = two(second % 3600 / 60)
+    let ahead = (theirs - ours).to_f64() / 3600.0
+    let gap = if ahead == 0.0 {
+        "same time as here"
+    } else {
+        let size = general(ahead.abs(), 6)
+        let way = if ahead > 0.0 { "ahead" } else { "behind" }
+        "$size h $way"
+    }
+    let name = place_name(place)
+    let weekday = weekday_name(n)
+    let date = civil(n)?
+    let day = date.day.to_u64()
+    let month = std.time.month_long(date.month)
+    .Some(Answer { text: "$hh:$mm", copy: "$hh:$mm", hint: "$name, $weekday $day $month, $gap" })
+}

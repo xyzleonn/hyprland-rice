@@ -1,0 +1,6 @@
+Package {
+    name: "calc"
+    version: "0.1.0"
+    entry: "calc.main"
+    deps: [Dep { name: "regex", source: .Blood }, Dep { name: "time", source: .Blood, caps: [.Fs] }]
+}

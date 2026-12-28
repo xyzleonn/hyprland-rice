@@ -1,0 +1,69 @@
+namespace calc
+
+fn all_digits(s: str) -> bool {
+    if s.is_empty() { return false }
+    for i in 0..s.len() {
+        if s.byte(i) < '0' || s.byte(i) > '9' { return false }
+    }
+    true
+}
+
+/// 1-9 and up to two more digits, then the separator.
+fn leading(part: str) -> bool { all_digits(part) && part.len() <= 3 && part.byte(0) != '0' }
+
+fn thousands(text: str, sep: str) -> bool {
+    let parts = text.split(sep)
+    if parts.len() < 2 || !leading(parts[0]) { return false }
+    if parts.len() >= 3 {
+        for i in 1..parts.len() {
+            if parts[i].len() != 3 || !all_digits(parts[i]) { return false }
+        }
+        return true
+    }
+    parts[1].len() == 3 && all_digits(parts[1]) && parts[1].ends_with("0")
+}
+
+fn maybe_thousands(text: str, sep: str) -> bool {
+    let parts = text.split(sep)
+    parts.len() == 2 && leading(parts[0]) && parts[1].len() == 3 && all_digits(parts[1])
+}
+
+fn based(text: str, radix: u32) -> Num fails { No } {
+    let big = std.bigint.BigInt.parse_radix(text[2..text.len()], radix) catch { _ => fail No {} }
+    Num.Int(big)
+}
+
+fn Sum.number(mut s: Sum, token: str) -> Num fails { No } {
+    if token.starts_with("0x") { return based(token, 16)? }
+    if token.starts_with("0b") { return based(token, 2)? }
+    if token.starts_with("0o") { return based(token, 8)? }
+    let text = token.clone()
+    if text.contains(",") && text.contains(".") {
+        // the last one is the decimal point
+        let last: u64 = 0
+        for i in 0..text.len() {
+            if text.byte(i) == ',' || text.byte(i) == '.' { last = i }
+        }
+        let head = text[0..last].clone()
+        let tail = text[last + 1..text.len()].clone()
+        text = head.replace(",", "").replace(".", "")
+        text.push(".")
+        text.push(tail)
+    } else if thousands(text, ".") || thousands(text, ",") {
+        // nobody writes the zero at the end of 2.500 for a decimal
+        let joined = text.replace(".", "").replace(",", "")
+        s.notes.push("$text read as $joined")
+        text = joined
+    } else if maybe_thousands(text, ".") || maybe_thousands(text, ",") {
+        s.notes.push("$text read as a decimal")
+    }
+    text = text.replace(",", ".")
+    if text.split(".").len() > 2 { fail No {} }
+    if text.contains(".") || text.contains("e") {
+        let f = std.num.parse_f64(text) catch { _ => fail No {} }
+        Num.Float(f)
+    } else {
+        let big = std.bigint.BigInt.parse(text) catch { _ => fail No {} }
+        Num.Int(big)
+    }
+}

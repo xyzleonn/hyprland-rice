@@ -1,0 +1,217 @@
+namespace calc
+
+/// Not a calculation.
+pub struct No {}
+
+/// Python's two kinds of number: a whole number of any size, or a float.
+pub enum Num {
+    Int(std.bigint.BigInt),
+    Float(f64),
+}
+
+pub fn finite(x: f64) -> f64 fails { No } {
+    if !std.f64.is_finite(x) { fail No {} }
+    x
+}
+
+pub fn Num.float(n: Num) -> f64 fails { No } {
+    match n {
+        .Int(i) => finite(i.to_f64())?,
+        .Float(f) => f,
+    }
+}
+
+pub fn small_int(n: i64) -> Num { Num.Int(std.bigint.BigInt.from_i64(n)) }
+
+fn bounded(a: std.bigint.BigInt, b: std.bigint.BigInt) fails { No } {
+    if a.bit_len() + b.bit_len() > 30000 { fail No {} }
+}
+
+pub fn add(a: Num, b: Num, minus: bool) -> Num fails { No } {
+    if a is .Int(x) {
+        if b is .Int(y) { return Num.Int(if minus { x.sub(y) } else { x.add(y) }) }
+    }
+    let x = a.float()?
+    let y = b.float()?
+    Num.Float(if minus { x - y } else { x + y })
+}
+
+pub fn mul(a: Num, b: Num) -> Num fails { No } {
+    if a is .Int(x) {
+        if b is .Int(y) {
+            bounded(x, y)?
+            return Num.Int(x.mul(y))
+        }
+    }
+    Num.Float(a.float()? * b.float()?)
+}
+
+pub fn div(a: Num, b: Num) -> Num fails { No } {
+    let y = b.float()?
+    if y == 0.0 { fail No {} }
+    Num.Float(a.float()? / y)
+}
+
+pub fn negate(a: Num) -> Num {
+    match a {
+        .Int(x) => Num.Int(x.neg()),
+        .Float(f) => Num.Float(0.0 - 1.0 * f),
+    }
+}
+
+/// A float without a fraction below 2^53 counts as a whole number again.
+pub fn settle(v: Num) -> Num {
+    if v is .Float(f) {
+        if std.f64.is_finite(f) && f.floor() == f && f.abs() < 9007199254740992.0 {
+            return small_int(f.to_i64())
+        }
+    }
+    v.clone()
+}
+
+pub fn power(base: Num, exponent: Num) -> Num fails { No } {
+    let e = exponent.float()?
+    let size = match base {
+        .Int(x) => if x.bit_len() > 60 { x.bit_len().to_f64() } else { std.f64.max(2.0, x.to_f64().abs()).log2() },
+        .Float(f) => std.f64.max(2.0, f.abs()).log2(),
+    }
+    if e.abs() * size > 1024.0 { fail No {} }
+    if base is .Int(x) {
+        if exponent is .Int(n) {
+            if !n.is_neg() { return Num.Int(x.pow(e.to_u32())) }
+        }
+    }
+    let b = base.float()?
+    if b == 0.0 && e < 0.0 { fail No {} }
+    Num.Float(finite(b.pow(e))?)
+}
+
+/// The digits of a float, exactly: value = 0.d1 d2 d3 ... times 10 to the point.
+struct Decimal {
+    digits: str,
+    point: i64,
+}
+
+fn exact(x: f64) -> Decimal {
+    let bits = std.f64.to_bits(x)
+    let field = (bits >> 52) & 2047
+    let low = bits & 4503599627370495
+    let mantissa = if field == 0 { low } else { low + 4503599627370496 }
+    let exponent = if field == 0 { -1074 } else { field.to_i64() - 1075 }
+    let m = std.bigint.BigInt.from_u64(mantissa)
+    if exponent >= 0 {
+        let digits = m.shl(exponent.to_u64()).to_str()
+        return Decimal { point: digits.len().to_i64(), digits: digits }
+    }
+    let scale = (0 - exponent).to_u32()
+    let digits = m.mul(std.bigint.BigInt.from_u64(5).pow(scale)).to_str()
+    Decimal { point: digits.len().to_i64() - scale.to_i64(), digits: digits }
+}
+
+fn zeros(n: i64) -> str {
+    let s = ""
+    for _ in 0..n { s.push("0") }
+    s
+}
+
+/// Python's f"{x:.{precision}g}".
+pub fn general(x: f64, precision: u64) -> str {
+    if x == 0.0 { return if (std.f64.to_bits(x) >> 63) == 1 { "-0" } else { "0" } }
+    let d = exact(x.abs())
+    let n = d.digits.len()
+    let kept: Vec<u8> = []
+    for i in 0..precision { kept.push(if i < n { d.digits.byte(i) } else { '0' }) }
+    let point = d.point
+    if n > precision {
+        let next = d.digits.byte(precision)
+        let more = false
+        for i in precision + 1..n {
+            if d.digits.byte(i) != '0' { more = true }
+        }
+        let odd = (kept[precision - 1] - '0') % 2 == 1
+        if next > '5' || (next == '5' && (more || odd)) {
+            loop (i: u64 = precision) {
+                if i == 0 {
+                    kept[0] = '1'
+                    point += 1
+                    break
+                }
+                if kept[i - 1] == '9' {
+                    kept[i - 1] = '0'
+                    continue(i - 1)
+                }
+                kept[i - 1] = kept[i - 1] + 1
+                break
+            }
+        }
+    }
+    let count = precision
+    while count > 1 && kept[count - 1] == '0' { count -= 1 }
+    let digits = ""
+    for i in 0..count { std.text.push_scalar(mut digits, kept[i].to_u32()) }
+    let exponent = point - 1
+    let out = if x < 0.0 { "-" } else { "" }
+    if exponent < -4 || exponent >= precision.to_i64() {
+        out.push(digits[0..1])
+        if count > 1 {
+            out.push(".")
+            out.push(digits[1..count])
+        }
+        let e = exponent.abs()
+        let sign = if exponent < 0 { "-" } else { "+" }
+        let pad = if e < 10 { "0" } else { "" }
+        out.push("e$sign$pad$e")
+    } else if point <= 0 {
+        out.push("0.")
+        out.push(zeros(0 - point))
+        out.push(digits)
+    } else if point >= count.to_i64() {
+        out.push(digits)
+        out.push(zeros(point - count.to_i64()))
+    } else {
+        let p = point.to_u64()
+        out.push(digits[0..p])
+        out.push(".")
+        out.push(digits[p..count])
+    }
+    out
+}
+
+pub fn plain(v: Num) -> str {
+    match v {
+        .Int(i) => i.to_str(),
+        .Float(f) => if f.floor() == f && f.abs() < 1000000000000000.0 {
+            let whole = f.to_i64()
+            "$whole"
+        } else {
+            general(f, 12)
+        },
+    }
+}
+
+fn is_digit(b: u8) -> bool { b >= '0' && b <= '9' }
+
+/// 12345.5 as "12 345.5", with narrow spaces; anything else unchanged.
+pub fn grouped(text: str) -> str {
+    let n = text.len()
+    let start: u64 = if text.starts_with("-") { 1 } else { 0 }
+    let end = start
+    while end < n && is_digit(text.byte(end)) { end += 1 }
+    if end - start < 5 { return text.clone() }
+    if end < n {
+        if text.byte(end) != '.' || end + 1 == n { return text.clone() }
+        for i in end + 1..n {
+            if !is_digit(text.byte(i)) { return text.clone() }
+        }
+    }
+    let first = start
+    while first + 1 < end && text.byte(first) == '0' { first += 1 }
+    let out = ""
+    out.push(text[0..start])
+    for i in first..end {
+        if i > first && (end - i) % 3 == 0 { out.push("\u{202f}") }
+        out.push(text[i..i + 1])
+    }
+    out.push(text[end..n])
+    out
+}

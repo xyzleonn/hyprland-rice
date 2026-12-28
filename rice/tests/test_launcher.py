@@ -18,6 +18,10 @@ class Home(unittest.TestCase):
 
 
 class Calc(Home):
+    def run_script(self, name, *args, **env):
+        # RICE_CALC=/path/to/binary runs these tests against another build of calc
+        return super().run_script(os.environ.get("RICE_CALC") or name, *args, **env)
+
     def ask(self, text, **env):
         r = self.run_script("calc", text, **env)
         self.assertEqual((r.returncode, r.stderr), (0, ""), text)

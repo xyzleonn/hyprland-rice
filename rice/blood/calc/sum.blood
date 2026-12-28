@@ -1,0 +1,342 @@
+namespace calc
+
+/// + - * / ^ ! % and brackets, nothing else.
+pub struct Sum {
+    tokens: Vec<str>,
+    at: u64 = 0,
+    /// did it calculate anything?
+    steps: u64 = 0,
+    pub notes: Vec<str> = [],
+}
+
+fn digit(c: u32) -> bool { c >= 48 && c <= 57 }
+
+fn letter(c: u32) -> bool { c >= 97 && c <= 122 }
+
+fn word_char(c: u32) -> bool {
+    digit(c) || letter(c) || (c >= 65 && c <= 90) || c == 95 || (c >= 192 && c < 8192 && c != 215 && c != 247)
+}
+
+fn code_points(s: str) -> Vec<u32> {
+    let out: Vec<u32> = []
+    for c in s.chars() {
+        let code: u32 = c
+        out.push(code)
+    }
+    out
+}
+
+fn text_of(cs: Vec<u32>, from: u64, to: u64) -> str {
+    let s = ""
+    for i in from..to { std.text.push_scalar(mut s, cs[i]) }
+    s
+}
+
+fn space(c: u32) -> bool { c == 32 || (c >= 9 && c <= 13) }
+
+/// "2 x 4" is a product, unless a 0x number is in there.
+fn times_x(cs: Vec<u32>) -> Vec<u32> {
+    let n = cs.len()
+    for i in 0..n {
+        if cs[i] == 48 && i + 1 < n && cs[i + 1] == 120 && (i == 0 || !word_char(cs[i - 1])) { return cs.clone() }
+    }
+    let out: Vec<u32> = []
+    for i in 0..n {
+        if cs[i] == 120 {
+            let before = out.len()
+            while before > 0 && space(out[before - 1]) { before -= 1 }
+            let after = i + 1
+            while after < n && space(cs[after]) { after += 1 }
+            if before > 0 && (digit(out[before - 1]) || out[before - 1] == 41) && after < n && (digit(cs[after]) || cs[after] == 40) {
+                out.push(42)
+                continue
+            }
+        }
+        out.push(cs[i])
+    }
+    out
+}
+
+/// "20% of 80" is 20% * 80.
+fn percent_of(cs: Vec<u32>) -> Vec<u32> {
+    let n = cs.len()
+    let out: Vec<u32> = []
+    loop (i: u64 = 0) {
+        if i >= n { break }
+        out.push(cs[i])
+        if cs[i] == 37 {
+            let at = i + 1
+            while at < n && space(cs[at]) { at += 1 }
+            let end: u64 = if at + 2 <= n && text_of(cs, at, at + 2) == "of" {
+                at + 2
+            } else if at + 3 <= n && text_of(cs, at, at + 3) == "von" {
+                at + 3
+            } else {
+                0
+            }
+            if end > 0 && (end == n || !word_char(cs[end])) {
+                out.push(42)
+                continue(end)
+            }
+        }
+        continue(i + 1)
+    }
+    out
+}
+
+fn run_of(cs: Vec<u32>, from: u64, ok: u32 -> bool) -> u64 {
+    let at = from
+    while at < cs.len() && ok(cs[at]) { at += 1 }
+    at
+}
+
+/// Where the token starting at `i` ends.
+fn token_end(cs: Vec<u32>, i: u64) -> u64 fails { No } {
+    let n = cs.len()
+    let c = cs[i]
+    if c == 48 && i + 2 < n {
+        let end = if cs[i + 1] == 120 {
+            run_of(cs, i + 2) { d => digit(d) || (d >= 97 && d <= 102) }
+        } else if cs[i + 1] == 98 {
+            run_of(cs, i + 2) { d => d == 48 || d == 49 }
+        } else if cs[i + 1] == 111 {
+            run_of(cs, i + 2) { d => d >= 48 && d <= 55 }
+        } else {
+            i + 2
+        }
+        if end > i + 2 { return end }
+    }
+    if digit(c) || ((c == 46 || c == 44) && i + 1 < n && digit(cs[i + 1])) {
+        let end = run_of(cs, i + 1) { d => digit(d) || d == 46 || d == 44 }
+        if end < n && cs[end] == 101 {
+            let at = end + 1
+            if at < n && (cs[at] == 43 || cs[at] == 45) { at += 1 }
+            if at < n && digit(cs[at]) { return run_of(cs, at) { d => digit(d) } }
+        }
+        return end
+    }
+    if c == 42 && i + 1 < n && cs[i + 1] == 42 { return i + 2 }
+    if c == 45 || c == 43 || c == 42 || c == 47 || c == 94 || c == 37 || c == 33 || c == 40 || c == 41 { return i + 1 }
+    if letter(c) || c == 960 { return run_of(cs, i + 1) { d => letter(d) || digit(d) } }
+    fail No {}
+}
+
+pub fn Sum.new(source: str) -> Sum fails { No } {
+    let text = std.text.lower(source)
+    text = text.replace("×", "*").replace("·", "*").replace("÷", "/").replace("−", "-").replace("²", "^2").replace("³", "^3")
+    let cs = percent_of(times_x(code_points(text)))
+    let n = cs.len()
+    while n > 0 && space(cs[n - 1]) { n -= 1 }
+    let tokens: Vec<str> = []
+    loop (i: u64 = 0) {
+        let at = i
+        while at < n && space(cs[at]) { at += 1 }
+        if at >= n { break }
+        let end = token_end(cs, at)?
+        tokens.push(text_of(cs, at, end))
+        continue(end)
+    }
+    Sum { tokens: tokens }
+}
+
+fn Sum.peek(s: Sum) -> str {
+    if s.at < s.tokens.len() { s.tokens[s.at].clone() } else { "" }
+}
+
+fn Sum.take(mut s: Sum) -> str fails { No } {
+    if s.at >= s.tokens.len() { fail No {} }
+    s.at += 1
+    s.tokens[s.at - 1].clone()
+}
+
+fn Sum.left(s: Sum) -> bool { s.at < s.tokens.len() }
+
+pub fn Sum.value(mut s: Sum) -> Num fails { No } {
+    let v = s.sum(0)?
+    if s.left() { fail No {} }
+    if v is .Float(f) { let _ = finite(f)? }
+    v
+}
+
+struct Term {
+    value: Num,
+    percent: bool,
+}
+
+fn Sum.sum(mut s: Sum, depth: u64) -> Num fails { No } {
+    let first = s.product(depth)?
+    let v = first.value.clone()
+    while s.peek() == "+" || s.peek() == "-" {
+        let minus = s.take()? == "-"
+        s.steps += 1
+        let w = s.product(depth)?
+        v = if w.percent {
+            // 50 + 10% is 55
+            let signed = if minus { negate(w.value) } else { w.value.clone() }
+            mul(v, add(small_int(1), signed, false)?)?
+        } else {
+            add(v, w.value, minus)?
+        }
+    }
+    v
+}
+
+fn starts_name(t: str) -> bool {
+    if t.is_empty() { return false }
+    let b = t.byte(0)
+    (b >= 'a' && b <= 'z') || t.starts_with("π")
+}
+
+fn Sum.product(mut s: Sum, depth: u64) -> Term fails { No } {
+    let t = s.unary(depth)?
+    let v = t.value.clone()
+    let percent = t.percent
+    loop () {
+        let next = s.peek()
+        if next != "*" && next != "/" && next != "(" && !starts_name(next) { break }
+        let divide = next == "/"
+        if next == "*" || next == "/" { let _ = s.take()? }
+        s.steps += 1
+        let w = s.unary(depth)?
+        v = settle(if divide { div(v, w.value)? } else { mul(v, w.value)? })
+        percent = false
+        continue()
+    }
+    Term { value: v, percent: percent }
+}
+
+fn Sum.unary(mut s: Sum, depth: u64) -> Term fails { No } {
+    if depth > 200 { fail No {} }
+    let next = s.peek()
+    if next == "-" || next == "+" {
+        let _ = s.take()?
+        let t = s.unary(depth + 1)?
+        let v = if next == "-" { negate(t.value) } else { t.value.clone() }
+        return Term { value: v, percent: t.percent }
+    }
+    s.power(depth)?
+}
+
+fn Sum.power(mut s: Sum, depth: u64) -> Term fails { No } {
+    let v = s.atom(depth)?
+    while s.peek() == "!" {
+        let _ = s.take()?
+        s.steps += 1
+        v = factorial(v)?
+    }
+    let percent = false
+    if s.peek() == "%" {
+        let _ = s.take()?
+        s.steps += 1
+        v = div(v, small_int(100))?
+        percent = true
+    }
+    if s.peek() == "^" || s.peek() == "**" {
+        let _ = s.take()?
+        s.steps += 1
+        let w = s.unary(depth + 1)?
+        v = power(v, w.value)?
+    }
+    Term { value: v, percent: percent }
+}
+
+fn factorial(v: Num) -> Num fails { No } {
+    let .Int(i) = v else { fail No {} }
+    if i.is_neg() || i.bit_len() > 8 { fail No {} }
+    let n = i.to_u64_wrapping()
+    if n > 170 { fail No {} }
+    let product = std.bigint.BigInt.one()
+    for k in 2..=n { product = product.mul(std.bigint.BigInt.from_u64(k)) }
+    Num.Int(product)
+}
+
+fn apply(name: str, v: Num) -> Num fails { No } {
+    if name == "abs" {
+        return match v {
+            .Int(i) => Num.Int(i.abs()),
+            .Float(f) => Num.Float(f.abs()),
+        }
+    }
+    if name == "round" || name == "floor" || name == "ceil" {
+        return match v {
+            .Int(i) => Num.Int(i.clone()),
+            .Float(f) => {
+                let x = finite(f)?
+                let y = if name == "floor" {
+                    x.floor()
+                } else if name == "ceil" {
+                    x.ceil()
+                } else {
+                    half_even(x)
+                }
+                whole(y)?
+            },
+        }
+    }
+    let x = v.float()?
+    let y = match name {
+        "sqrt" => x.sqrt(),
+        "sin" => x.sin(),
+        "cos" => x.cos(),
+        "tan" => x.tan(),
+        "asin" => x.asin(),
+        "acos" => x.acos(),
+        "atan" => x.atan(),
+        "ln" => x.ln(),
+        "log" => x.log10(),
+        "log2" => x.log2(),
+        _ => x.exp(),
+    }
+    Num.Float(finite(y)?)
+}
+
+fn half_even(x: f64) -> f64 {
+    let low = x.floor()
+    let rest = x - low
+    if rest > 0.5 { return low + 1.0 }
+    if rest < 0.5 { return low }
+    if std.f64.rem_euclid(low, 2.0) == 0.0 { low } else { low + 1.0 }
+}
+
+fn whole(x: f64) -> Num fails { No } {
+    if x.abs() < 9007199254740992.0 { return small_int(x.to_i64()) }
+    let text = std.text.fmt_f64_fixed(x, 0)
+    let big = std.bigint.BigInt.parse(text) catch { _ => fail No {} }
+    Num.Int(big)
+}
+
+fn is_function(name: str) -> bool {
+    match name {
+        "sqrt" | "sin" | "cos" | "tan" | "asin" | "acos" | "atan" | "ln" | "log" | "log2" | "exp" | "abs" | "round" | "floor" | "ceil" => true,
+        _ => false,
+    }
+}
+
+fn Sum.atom(mut s: Sum, depth: u64) -> Num fails { No } {
+    if depth > 200 { fail No {} }
+    let t = s.take()?
+    if t == "(" {
+        let v = s.sum(depth + 1)?
+        // the last bracket may still be missing while typing
+        if s.left() {
+            if s.take()? != ")" { fail No {} }
+        }
+        return v
+    }
+    if !t.is_empty() && ((t.byte(0) >= '0' && t.byte(0) <= '9') || t.byte(0) == '.' || t.byte(0) == ',') {
+        return s.number(t)?
+    }
+    if is_function(t) && s.peek() == "(" {
+        s.steps += 1
+        return apply(t, s.atom(depth + 1)?)?
+    }
+    if t == "pi" || t == "π" {
+        s.steps += 1
+        return Num.Float(std.f64.PI)
+    }
+    if t == "e" {
+        // a single e is just a letter
+        return Num.Float(std.f64.E)
+    }
+    fail No {}
+}

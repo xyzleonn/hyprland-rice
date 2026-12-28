@@ -1,0 +1,92 @@
+namespace calc
+
+@derive(Copy)
+pub enum Kind { Length, Mass, Time, Speed, Volume, Area, Energy, Power, Pressure, Angle, Data }
+
+pub struct Unit {
+    kind: Kind,
+    shown: str,
+    size: f64,
+    others: str,
+}
+
+fn u(kind: Kind, shown: str, size: f64, others: str) -> Unit { Unit { kind: kind, shown: shown.clone(), size: size, others: others.clone() } }
+
+fn units() -> Vec<Unit> {
+    let deg = std.f64.PI / 180.0
+    [
+        u(.Length, "mm", 0.001, "millimeter"), u(.Length, "cm", 0.01, "centimeter zentimeter"), u(.Length, "m", 1.0, "meter metre"),
+        u(.Length, "km", 1000.0, "kilometer kilometre"), u(.Length, "in", 0.0254, "inch inches zoll \""), u(.Length, "ft", 0.3048, "foot feet fuß"),
+        u(.Length, "yd", 0.9144, "yard"), u(.Length, "mi", 1609.344, "mile meile meilen"), u(.Length, "nmi", 1852.0, ""),
+        u(.Mass, "mg", 1e-6, "milligram"), u(.Mass, "g", 0.001, "gram gramm"), u(.Mass, "kg", 1.0, "kilo kilogram kilogramm"),
+        u(.Mass, "t", 1000.0, "ton tonne"), u(.Mass, "oz", 0.028349523125, "ounce"), u(.Mass, "lb", 0.45359237, "lbs pound"),
+        u(.Mass, "Pfund", 0.5, ""), u(.Mass, "st", 6.35029318, "stone"),
+        u(.Time, "ms", 0.001, "millisecond"), u(.Time, "s", 1.0, "sec second sekunde sekunden"), u(.Time, "min", 60.0, "minute minuten"),
+        u(.Time, "h", 3600.0, "hr hour stunde stunden"), u(.Time, "days", 86400.0, "d day tag tage"), u(.Time, "weeks", 604800.0, "week woche wochen"),
+        u(.Time, "years", 31557600.0, "year jahr jahre"),
+        u(.Speed, "km/h", 1.0 / 3.6, "kmh kph"), u(.Speed, "m/s", 1.0, "mps"), u(.Speed, "mph", 0.44704, "mi/h"), u(.Speed, "kn", 1852.0 / 3600.0, "knot knoten"),
+        u(.Volume, "ml", 0.001, "milliliter"), u(.Volume, "cl", 0.01, ""), u(.Volume, "l", 1.0, "liter litre"), u(.Volume, "m³", 1000.0, "m3"),
+        u(.Volume, "tsp", 0.00492892159375, "teaspoon"), u(.Volume, "tbsp", 0.01478676478125, "tablespoon"), u(.Volume, "fl oz", 0.0295735295625, "floz"),
+        u(.Volume, "cup", 0.2365882365, ""), u(.Volume, "pt", 0.473176473, "pint"), u(.Volume, "gal", 3.785411784, "gallon"),
+        u(.Area, "cm²", 0.0001, "cm2 sqcm"), u(.Area, "m²", 1.0, "m2 qm sqm"), u(.Area, "ha", 10000.0, "hectare hektar"), u(.Area, "km²", 1e6, "km2"),
+        u(.Area, "ft²", 0.09290304, "ft2 sqft"), u(.Area, "acres", 4046.8564224, "acre"),
+        u(.Energy, "J", 1.0, "joule"), u(.Energy, "kJ", 1000.0, "kilojoule"), u(.Energy, "kcal", 4184.0, "calorie calories kalorien"),
+        u(.Energy, "Wh", 3600.0, ""), u(.Energy, "kWh", 3.6e6, ""),
+        u(.Power, "W", 1.0, "watt"), u(.Power, "kW", 1000.0, "kilowatt"), u(.Power, "PS", 735.49875, ""), u(.Power, "hp", 745.6998715822702, "horsepower"),
+        u(.Pressure, "Pa", 1.0, "pascal"), u(.Pressure, "hPa", 100.0, "mbar"), u(.Pressure, "bar", 1e5, ""), u(.Pressure, "psi", 6894.757293168, ""),
+        u(.Angle, "deg", deg, "degree grad °"), u(.Angle, "rad", 1.0, "radian"),
+        // capital letters do not matter: gb is a gigabyte, for bits write gbit
+        u(.Data, "bit", 0.125, "bits"), u(.Data, "B", 1.0, "byte"), u(.Data, "kB", 1e3, ""), u(.Data, "MB", 1e6, "megabyte"),
+        u(.Data, "GB", 1e9, "gigabyte"), u(.Data, "TB", 1e12, "terabyte"), u(.Data, "KiB", 1024.0, ""), u(.Data, "MiB", 1048576.0, ""),
+        u(.Data, "GiB", 1073741824.0, ""), u(.Data, "TiB", 1099511627776.0, ""), u(.Data, "Mbit", 125e3, "megabit"), u(.Data, "Gbit", 125e6, "gigabit"),
+    ]
+}
+
+/// The first unit that goes by this name, also with an s on it if the name is longer than two letters.
+fn known(name: str) -> Option<Unit> {
+    for unit in units() {
+        let names: Vec<str> = [unit.shown.clone()]
+        for other in unit.others.split(" ") {
+            if !other.is_empty() { names.push(other.clone()) }
+        }
+        for one in names {
+            let low = std.text.lower(one)
+            if name == low { return .Some(unit.clone()) }
+            if chars_count(one) > 2 {
+                let many = low.clone()
+                many.push("s")
+                if name == many { return .Some(unit.clone()) }
+            }
+        }
+    }
+    .None
+}
+
+fn chars_count(s: str) -> u64 {
+    let n: u64 = 0
+    for _ in s.chars() { n += 1 }
+    n
+}
+
+fn temperature(name: str) -> Option<str> {
+    match name {
+        "c" | "°c" | "celsius" | "grad" => .Some("°C"),
+        "f" | "°f" | "fahrenheit" => .Some("°F"),
+        "k" | "kelvin" => .Some("K"),
+        _ => .None,
+    }
+}
+
+fn degrees(v: f64, a: str, b: str) -> f64 fails { No } {
+    let kelvin = match a {
+        "°C" => v + 273.15,
+        "°F" => (v + 459.67) * 5.0 / 9.0,
+        _ => v,
+    }
+    if kelvin < 0.0 { fail No {} }
+    match b {
+        "°C" => kelvin - 273.15,
+        "°F" => kelvin * 9.0 / 5.0 - 459.67,
+        _ => kelvin,
+    }
+}
