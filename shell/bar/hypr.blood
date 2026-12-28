@@ -256,3 +256,30 @@ pub fn take_lines(mut into: std.bytes.Bytes) -> Vec<str> {
     for l in text.lines() { out.push(l.clone()) }
     out
 }
+
+/// An open window, for the launcher.
+@derive(Eq)
+pub struct Win { address: str, title: str, class: str, space: str }
+
+@derive(std.Json)
+struct RawWin { address: str, title: str = "", class: str = "", workspace: RawPlace, focusHistoryID: i64 = -1, mapped: bool = true, hidden: bool = false }
+
+/// The windows from `j/clients`, the one used last first. Our own ones and those without a title are left out.
+pub fn read_windows(clients: str) -> Vec<Win> {
+    let raw = std.json.decode<Vec<RawWin>>(clients) catch { std.json.Bad { .. } => return [] }
+    raw.sort_by() { a, b => a.focusHistoryID.cmp(b.focusHistoryID) }
+    let out: Vec<Win> = []
+    for w in raw {
+        if !w.mapped || w.hidden || w.class == "rice-shell" || short(w.title, 1).is_empty() { continue }
+        let id = w.workspace.id
+        out.push(Win { address: w.address.clone(), title: w.title.clone(), class: w.class.clone(), space: if id > 0 { "Workspace ${slot_place(id).1}" } else { "Hidden" } })
+    }
+    out
+}
+
+/// Brings a window to the front. Empty if that is no address.
+pub fn window_command(address: str) -> str {
+    if !address.starts_with("0x") || address.len() < 3 || address.len() > 18 { return "" }
+    for i in 2..address.len() { if !std.text.is_ascii_hexdigit(address.byte(i)) { return "" } }
+    "dispatch hl.dsp.focus({ window = \"address:$address\" })"
+}

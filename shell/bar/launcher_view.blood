@@ -1,0 +1,100 @@
+/// What the launcher looks like: a panel in the upper middle, the rest of the screen is clear.
+namespace bar
+
+const PANEL_W: f32 = 640.0
+const FIELD_H: f32 = 48.0
+const ROW_H: f32 = 44.0
+const HEAD_H: f32 = 26.0
+const HINT_MAX: f32 = 220.0
+
+fn small_font() -> ui.Font { ui.Font { size_pt: 11.5, face: TEXT_FACE, explicit_face: true } }
+fn field_font() -> ui.Font { ui.Font { size_pt: 16.0, face: TEXT_FACE, explicit_face: true } }
+fn big_icon_font() -> ui.Font { ui.Font { size_pt: 18.0, face: ICON_FACE, explicit_face: true } }
+
+/// The place to type.
+pub fn field_id() -> ui.Id { ui.key("all").child("place").child("panel").child("search").child("q") }
+
+fn row_view(l: Launcher, at: u64, mut v: ui.View<Key>) {
+    let r = l.list[at].clone()
+    let here = at == l.chosen
+    let look = l.look
+    let ink = if here { look.ink } else { look.text }
+    let quiet = if here { look.ink.with_alpha(0.75) } else { look.muted }
+    let plate = v.style(ui.Style { radius: 10.0, bg: if here { .Some(look.primary) } else { .None }, hover_bg: if here { .Some(look.primary) } else { .Some(look.raised) } })
+    let words = v.style(ui.Style { color: .Some(ink), font: text_font(), text_align: .Some(.Left) })
+    let less = v.style(ui.Style { color: .Some(quiet), font: small_font(), text_align: .Some(.Right) })
+    let sign = v.style(ui.Style { color: .Some(ink), font: big_icon_font() })
+    let picture = if r.icon.is_empty() { ui.ImageId.none() } else { l.icons.lookup(r.icon) ?? ui.ImageId.none() }
+    let hint = short(r.hint, 80)
+    let hint_w: f32 = if hint.is_empty() { 0.0 } else { std.num.min(v.measure_text(hint, small_font()) + 2.0, HINT_MAX) }
+    v.row("row$at", ui.Box { h: .Fixed(ROW_H), align: .Center, gap: 12.0, pad: ui.Insets.xy(12.0, 0.0), style: plate }) { mut v =>
+        v.on_click(.Pick { at: at })
+        v.row("sign", ui.Box { w: .Fixed(28.0), h: .Fixed(28.0), align: .Center, justify: .Center }) { mut v =>
+            if picture.is_none() { v.text("glyph", r.glyph, sign) } else { v.image("icon", ui.Size { w: 28.0, h: 28.0 }, picture) }
+        }
+        v.text_box("title", short(r.title, 160), .Fill, .Fixed(22.0), words)
+        if hint_w > 0.0 { v.text_box("hint", hint, .Fixed(hint_w), .Fixed(18.0), less) }
+    }
+}
+
+pub fn draw_launcher(l: Launcher, mut v: ui.View<Key>) {
+    let no = ui.Mods {}
+    v.key(ui.KeyIn.F { n: 24 }, no, .Begin)
+    v.key(.Up, no, .Up)
+    v.key(.Down, no, .Down)
+    v.key(.Tab, no, .Down)
+    v.key(.Tab, ui.Mods { shift: true }, .Up)
+    v.key(.PageUp, no, .PageUp)
+    v.key(.PageDown, no, .PageDown)
+    v.key(.Enter, no, .Enter)
+    v.key(.Enter, ui.Mods { ctrl: true }, .Folder)
+    v.key(.Escape, no, .Escape)
+
+    let look = l.look
+    let panel = v.style(ui.Style { bg: .Some(look.surface.with_alpha(0.92)), radius: 18.0, border: .Some(look.raised), border_w: 1.0 })
+    let line = v.style(ui.Style { bg: .Some(look.raised) })
+    let head = v.style(ui.Style { color: .Some(look.muted), font: small_font(), text_align: .Some(.Left) })
+    let sign = v.style(ui.Style { color: .Some(look.muted), font: big_icon_font() })
+    let typed = v.style(ui.Style { color: .Some(look.text), font: field_font(), caret_ink: .Some(look.primary) })
+    let above = v.height() / 5.0
+
+    v.stack("all", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        v.col("ground", ui.Box { w: .Fill, h: .Fill }) { mut v => v.on_click(.Escape) }
+        v.col("place", ui.Box { w: .Fill, h: .Hug, align: .Center, pad: ui.Insets { left: 0.0, top: above, right: 0.0, bottom: 0.0, specified: true } }) { mut v =>
+            v.on_click(.Escape)
+            v.col("panel", ui.Box { w: .Fixed(PANEL_W), h: .Hug, pad: ui.Insets.xy(8.0, 8.0), style: panel }) { mut v =>
+                v.on_click(.Nothing)
+                v.row("search", ui.Box { h: .Fixed(FIELD_H), align: .Center, gap: 8.0, pad: ui.Insets.xy(12.0, 0.0) }) { mut v =>
+                    v.text("sign", if l.files { "󰱼" } else { "󰍉" }, sign)
+                    v.field("q", if l.files { "Search files" } else { "Search" }, l.q, ui.FieldSpec { h: .Fixed(FIELD_H - 8.0), font: .Some(field_font()), style: typed }, { move t => Key.Typed { text: t } })
+                }
+                v.spacer_styled("line", .Fill, .Fixed(1.0), line)
+                if l.list.is_empty() {
+                    v.row("none", ui.Box { h: .Fixed(ROW_H), align: .Center, pad: ui.Insets.xy(12.0, 0.0) }) { mut v => v.text("text", l.empty_text(), head) }
+                }
+                let section = ""
+                for at in l.top..std.num.min(l.top + SHOWN, l.list.len()) {
+                    if l.list[at].section != section {
+                        section = l.list[at].section.clone()
+                        v.row("head$at", ui.Box { h: .Fixed(HEAD_H), align: .End, pad: ui.Insets.xy(12.0, 4.0) }) { mut v => v.text("text", section, head) }
+                    }
+                    row_view(l, at, mut v)
+                }
+            }
+            v.on_input() { move e =>
+                match e.kind {
+                    .Wheel { dy, precise, .. } => ui.Reply.Send(Key.Wheel { by: if precise { dy } else if dy > 0.0 { WHEEL_ROW } else if dy < 0.0 { -WHEEL_ROW } else { 0.0 } })
+                    _ => .Pass
+                }
+            }
+        }
+    }
+}
+
+impl ui.App<Key> for Launcher {
+    fn draw(s: Launcher, mut v: ui.View<Key>) { draw_launcher(s, mut v) }
+    fn on(mut s: Launcher, msg: Key, mut cmds: ui.Cmds<Key>) {
+        cmds.focus(field_id()) // also after a click: typing always goes there
+        s.press(msg)
+    }
+}

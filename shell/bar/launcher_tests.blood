@@ -1,0 +1,217 @@
+namespace bar
+
+fn hit(path: str) -> Hit { Hit { path: path.clone(), name: last_part(path), folder: "~", dir: false } }
+
+fn window(address: str, title: str, class: str) -> Win { Win { address: address.clone(), title: title.clone(), class: class.clone(), space: "Workspace 3" } }
+
+fn sample_launcher(files: bool) -> Launcher {
+    let fox = app("org.mozilla.firefox", "Firefox")
+    fox.generic = "Web Browser"
+    fox.icon = "firefox"
+    fox.class = "Firefox"
+    let apps: Vec<App> = [app("camp", "Campfire"), app("files", "Files"), fox]
+    Launcher.new(Look.fallback(), HOME, apps, ["files"], [window("0x1", "Fireworks - YouTube", "firefox"), window("0x2", "notes.txt", "foot")], files)
+}
+
+fn Launcher.typed(mut l: Launcher, text: str) { l.press(.Typed { text: text.clone() }) }
+
+fn titles(l: Launcher) -> str {
+    let out: Vec<str> = []
+    for r in l.list { out.push(r.title.clone()) }
+    std.text.join(out, " | ")
+}
+
+fn sum_line(asked: str, text: str) -> str { "{\"text\": \"$text\", \"copy\": \"$text\", \"hint\": \"\", \"for\": \"$asked\"}" }
+
+test "windows of Hyprland" {
+    let all = read_windows("""
+[{"address":"0xa1","workspace":{"id":2,"name":"2"},"title":"old","class":"foot","focusHistoryID":3,"mapped":true,"hidden":false},
+{"address":"0xa2","workspace":{"id":13,"name":"13"},"title":"new","class":"foot","focusHistoryID":0},
+{"address":"0xa3","workspace":{"id":-98,"name":"special:x"},"title":"away","class":"foot","focusHistoryID":1},
+{"address":"0xa4","workspace":{"id":2,"name":"2"},"title":"panel","class":"rice-shell","focusHistoryID":4},
+{"address":"0xa5","workspace":{"id":2,"name":"2"},"title":"gone","class":"foot","focusHistoryID":5,"mapped":false},
+{"address":"0xa6","workspace":{"id":2,"name":"2"},"title":"","class":"foot","focusHistoryID":6}]
+""")
+    assert all.len() == 3
+    assert all[0].title == "new" && all[0].space == "Workspace 8"
+    assert all[1].title == "away" && all[1].space == "Hidden"
+    assert all[2].address == "0xa1"
+    assert read_windows("nonsense").is_empty()
+    assert window_command("0xa1") == "dispatch hl.dsp.focus({ window = \"address:0xa1\" })"
+    for bad in ["", "0x", "a1", "0x1\" })", "0x12345678901234567890"] { assert window_command(bad) == "" }
+}
+
+test "what is listed for a search" {
+    let l = sample_launcher(false)
+    assert titles(l) == "Files | Campfire | Firefox"
+    l.typed("fire")
+    assert titles(l) == "Firefox | Campfire | Fireworks - YouTube"
+    assert l.list[0].hint == "Web Browser" && l.list[2].hint == "Workspace 3" && l.list[2].icon == "firefox"
+    assert l.searching
+    l.take_hits("fire", [hit("$HOME/fire-safety.pdf")])
+    assert titles(l) == "Firefox | Campfire | Fireworks - YouTube | fire-safety.pdf" && !l.searching
+    // the better group first
+    l.typed("fireworks")
+    assert titles(l) == "Fireworks - YouTube"
+    l.typed("nothing like it")
+    assert l.list.is_empty() && l.empty_text() == "Searching…"
+    l.take_hits("nothing like it", [])
+    assert l.empty_text() == "Nothing found."
+}
+
+test "answers to an older search are thrown away" {
+    let l = sample_launcher(false)
+    l.typed("no")
+    l.take_hits("n", [hit("$HOME/n1")])
+    assert titles(l) == "notes.txt"
+    l.take_hits("no", [hit("$HOME/no1"), hit("$HOME/nova")])
+    assert titles(l) == "notes.txt | no1 | nova"
+    l.typed("nov")
+    assert titles(l) == "nova" && l.searching
+    l.typed("2+3")
+    l.take_sum(sum_line("2+", "2"))
+    assert l.list.is_empty()
+    l.take_sum(sum_line("2+3", "5"))
+    l.take_sum("{\"for\": \"2+3\"}")
+    l.take_sum("nonsense")
+    assert titles(l) == "5" && l.list[0].act == .Copy { text: "5" }
+    l.typed("2+34")
+    assert l.list.is_empty()
+}
+
+test "late answers do not move the choice" {
+    let l = sample_launcher(false)
+    l.typed("fi")
+    l.press(.Down)
+    let was = l.list[l.chosen].act.clone()
+    l.take_sum(sum_line("fi", "1"))
+    l.take_hits("fi", [hit("$HOME/fi1")])
+    assert l.list[l.chosen].act == was && l.chosen == 2
+    // nothing chosen by hand: the row on top
+    l.typed("fir")
+    assert l.chosen == 0
+    l.take_sum(sum_line("fir", "1"))
+    assert l.chosen == 0 && l.list[0].section == "Calculator"
+}
+
+test "keys" {
+    let l = sample_launcher(false)
+    l.press(.Up)
+    assert l.chosen == 2
+    l.press(.Down)
+    assert l.chosen == 0
+    l.press(.Enter)
+    assert l.closing && l.todo == .Some(Act.App { id: "files" })
+
+    let m = sample_launcher(true)
+    assert m.empty_text() == "Type to search files and folders." && m.list.is_empty()
+    for k in [Key.Up, Key.Down, Key.PageUp, Key.PageDown, Key.Enter, Key.Folder, Key.Wheel { by: 100.0 }, Key.Pick { at: 3 }] { m.press(k) }
+    assert !m.closing
+    m.typed("x")
+    let many: Vec<Hit> = []
+    for i in 0..30u64 { many.push(hit("$HOME/d/x$i")) }
+    m.take_hits("x", many)
+    m.press(.PageDown)
+    assert m.chosen == 9 && m.top == 1
+    m.press(.PageDown)
+    m.press(.PageDown)
+    m.press(.PageDown)
+    assert m.chosen == 29 && m.top == 21
+    m.press(.Wheel { by: -88.0 })
+    assert m.top == 19 && m.chosen == 27
+    m.press(.Wheel { by: -10.0 })
+    assert m.top == 19
+    m.press(.Up)
+    m.press(.Folder)
+    assert m.closing && m.todo == .Some(Act.Open { path: "$HOME/d" })
+
+    let n = sample_launcher(false)
+    n.press(.Escape)
+    assert n.closing && n.todo is .None
+}
+
+test "all files" {
+    let l = sample_launcher(false)
+    l.typed("xx")
+    let many: Vec<Hit> = []
+    for i in 0..7u64 { many.push(hit("$HOME/xx$i")) }
+    l.take_hits("xx", many)
+    assert l.list.len() == 6 && l.list[5].act == .AllFiles
+    l.press(.Up)
+    l.press(.Enter)
+    assert !l.closing && l.files && l.q == "xx" && l.list.len() == 7
+}
+
+test "an answer without a number is not copied" {
+    let l = sample_launcher(false)
+    l.typed("1 usd in eur")
+    assert l.wants_sum()
+    l.take_sum("{\"text\": \"No exchange rates\", \"copy\": \"\", \"hint\": \"\", \"for\": \"1 usd in eur\"}")
+    l.press(.Enter)
+    assert !l.closing
+}
+
+test "when the calculator is asked" {
+    let l = sample_launcher(false)
+    for q in ["2+3", "time in tokyo", "in 3", "2*π"] { l.typed(q); assert l.wants_sum() }
+    for q in ["firefox", "inkscape", "timeshift"] { l.typed(q); assert !l.wants_sum() }
+    l.typed("f")
+    assert !l.wants_files()
+    l.typed("ü")
+    assert !l.wants_files()
+    l.typed("fi")
+    assert l.wants_files()
+}
+
+// ---- what it looks like ----
+
+fn draw_one(s: Launcher, mut v: ui.View<Key>) { draw_launcher(s, mut v) }
+fn on_one(mut s: Launcher, move k: Key, move cmds: ui.Cmds<Key>) -> ui.Cmds<Key> { s.press(k); cmds }
+
+fn seen(l: Launcher) -> ui.Scene<Key> {
+    let w = ui.Scene.open<Key>(512, 1280.0, 800.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(l, mut sh, ui.OutlineText {}, draw_one)
+    w.invalidate()
+    let _ = w.step_with(l, mut sh, ui.OutlineText {}, draw_one)
+    w
+}
+
+fn panel_part(name: str) -> ui.Id { ui.key("all").child("place").child("panel").child(name) }
+
+test "the panel is in the middle, its rows inside" {
+    let l = sample_launcher(false)
+    l.windows.push(window("0x3", "fire ${"w".repeat(500)}", ""))
+    l.typed("fire")
+    let w = seen(l)
+    let .Some(p) = w.rect_of(ui.key("all").child("place").child("panel")) else { assert false; return }
+    assert p.x == 320.0 && p.w == 640.0 && p.y == 160.0
+    for i in 0..l.list.len() {
+        let .Some(r) = w.rect_of(panel_part("row$i")) else { assert false; return }
+        assert r.h == 44.0 && r.x >= p.x && r.x + r.w <= p.x + p.w && r.y + r.h <= p.y + p.h
+        let .Some(t) = w.rect_of(panel_part("row$i").child("title")) else { assert false; return }
+        assert t.h < 30.0
+        if w.rect_of(panel_part("row$i").child("hint")) is .Some(h) { assert t.x + t.w <= h.x && h.x + h.w <= r.x + r.w }
+    }
+    assert w.rect_of(field_id()) is .Some(_)
+}
+
+test "clicks and the wheel" {
+    let l = sample_launcher(false)
+    let w = seen(l)
+    w.input_with(mut l, .Activate { id: panel_part("row1") }, draw_one, on_one)
+    assert l.closing && l.todo == .Some(Act.App { id: "camp" })
+    let m = sample_launcher(false)
+    let x = seen(m)
+    x.input_with(mut m, .Activate { id: ui.key("all").child("ground") }, draw_one, on_one)
+    assert m.closing && m.todo is .None
+
+    let n = sample_launcher(true)
+    n.typed("x")
+    let many: Vec<Hit> = []
+    for i in 0..30u64 { many.push(hit("$HOME/d/x$i")) }
+    n.take_hits("x", many)
+    let y = seen(n)
+    y.input_with(mut n, .Wheel { x: 640.0, y: 300.0, dy: 15.0, dx: 0.0, phase: .None, momentum_phase: .None, precise: false }, draw_one, on_one)
+    assert n.top == 1 && n.chosen == 1
+}
