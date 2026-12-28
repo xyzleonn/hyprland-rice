@@ -1,0 +1,120 @@
+namespace bar
+
+fn sample(title: str) -> Model {
+    let spaces: Vec<Space> = [
+        Space { id: 6, n: 1, active: false, windows: 1 }, Space { id: 7, n: 2, active: true, windows: 2 }
+        Space { id: 8, n: 3, active: false, windows: 0 }, Space { id: 9, n: 4, active: false, windows: 0 }
+        Space { id: 10, n: 5, active: false, windows: 0 }
+    ]
+    Model {
+        monitor: Monitor { id: 1, name: "DP-1", focused: true, title: title.clone(), spaces: spaces }
+        look: Look.fallback()
+        status: Status {
+            sound: .Some(Sound { percent: 45, muted: false }), net: .Some(Net.Wifi { name: "Home" })
+            bluetooth: .Some(Bluetooth { on: true, devices: 1 }), battery: .Some(Battery { percent: 80, charging: false })
+        }
+        clock: "Mon 28 Dec  14:05"
+    }
+}
+
+struct Seen { model: Model, got: Vec<Msg> }
+
+fn draw_seen(s: Seen, mut v: ui.View<Msg>) { draw_bar(s.model, mut v) }
+fn on_seen(mut s: Seen, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> { s.got.push(msg); cmds }
+
+fn shown(m: Model, width: f32) -> (ui.Scene<Msg>, Seen) {
+    let s = Seen { model: m.clone(), got: [] }
+    let w = ui.Scene.open<Msg>(256, width, HEIGHT)
+    let sh = ui.FakeShell {}
+    // twice: text is measured in the first round
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw_seen)
+    w.invalidate()
+    let _ = w.step_with(s, mut sh, ui.OutlineText {}, draw_seen)
+    (move w, move s)
+}
+
+fn part(side: str, name: str) -> ui.Id { ui.key("bar").child(side).child("box").child(name) }
+
+test "all parts are inside the bar and in order" {
+    let (w, _) = shown(sample("Editor"), 1280.0)
+    let last: f32 = 0.0
+    let ids: Vec<ui.Id> = [
+        part("left", "ws6"), part("left", "ws7"), part("left", "ws10"), ui.key("bar").child("middle")
+        part("right", "sound"), part("right", "net"), part("right", "bluetooth"), part("right", "battery"), part("right", "clock")
+    ]
+    for id in ids {
+        let .Some(r) = w.rect_of(id) else { assert false; return }
+        assert r.x >= last
+        assert r.w > 0.0 && r.h > 0.0
+        assert r.y >= 0.0 && r.y + r.h <= HEIGHT
+        last = r.x + r.w
+    }
+    assert last <= 1280.0 - 8.0
+}
+
+test "the title is in the middle of the screen" {
+    let (w, _) = shown(sample("Editor"), 1280.0)
+    let .Some(r) = w.rect_of(ui.key("bar").child("middle")) else { assert false; return }
+    let off = r.x + r.w / 2.0 - 640.0
+    assert off < 1.0 && off > -1.0
+}
+
+test "parts this computer does not have leave no gap" {
+    let m = sample("Editor")
+    let (before, _) = shown(m, 1280.0)
+    m.status.battery = .None
+    m.status.bluetooth = .None
+    let (w, _) = shown(m, 1280.0)
+    assert w.rect_of(part("right", "battery")) is .None
+    assert w.rect_of(part("right", "bluetooth")) is .None
+    let .Some(net) = w.rect_of(part("right", "net")) else { assert false; return }
+    let .Some(clock) = w.rect_of(part("right", "clock")) else { assert false; return }
+    let .Some(sound) = w.rect_of(part("right", "sound")) else { assert false; return }
+    // the same gap between all of them
+    let a = net.x - sound.x - sound.w
+    let b = clock.x - net.x - net.w
+    assert a - b < 0.5 && b - a < 0.5
+    let .Some(old) = before.rect_of(part("right", "clock")) else { assert false; return }
+    assert clock.x - old.x < 0.5 && old.x - clock.x < 0.5
+}
+
+test "no window, no box in the middle" {
+    let (w, _) = shown(sample(""), 1280.0)
+    assert w.rect_of(ui.key("bar").child("middle")) is .None
+    assert w.rect_of(part("right", "clock")).is_some()
+}
+
+test "a long title stays between the boxes" {
+    let long = ""
+    for _ in 0..500u64 { long.push("w") }
+    let widths: Vec<f32> = [1280.0, 1920.0, 1000.0]
+    for width in widths {
+        let (w, _) = shown(sample(long), width)
+        let .Some(mid) = w.rect_of(ui.key("bar").child("middle")) else { assert false; return }
+        let .Some(left) = w.rect_of(ui.key("bar").child("left").child("box")) else { assert false; return }
+        let .Some(right) = w.rect_of(ui.key("bar").child("right").child("box")) else { assert false; return }
+        assert left.x + left.w + 8.0 <= mid.x
+        assert mid.x + mid.w + 8.0 <= right.x
+        assert right.x + right.w <= width - 7.9
+    }
+}
+
+test "clicks and scrolling" {
+    let (w, s) = shown(sample("Editor"), 1280.0)
+    w.input_with(mut s, .Activate { id: part("left", "ws8") }, draw_seen, on_seen)
+    w.input_with(mut s, .Activate { id: part("right", "sound") }, draw_seen, on_seen)
+    let .Some(r) = w.rect_of(part("right", "sound")) else { assert false; return }
+    let x = r.x + r.w / 2.0
+    let y = r.y + r.h / 2.0
+    w.input_with(mut s, .Wheel { x: x, y: y, dy: -15.0, dx: 0.0, phase: .None, momentum_phase: .None, precise: false }, draw_seen, on_seen)
+    w.input_with(mut s, .Wheel { x: x, y: y, dy: 2.0, dx: 0.0, phase: .None, momentum_phase: .None, precise: true }, draw_seen, on_seen)
+    assert s.got == [Msg.Go { id: 8 }, Msg.Mute, Msg.VolumeStep { up: true, fine: false }, Msg.VolumeStep { up: false, fine: true }]
+}
+
+test "the clock" {
+    let day = std.time.date(2026, 12, 28)?
+    let t = std.time.DateTime { date: day, time: std.time.TimeOfDay { hour: 14, minute: 5, second: 0, nano: 0 } }
+    assert clock_text(t) == "Mon 28 Dec  14:05"
+    let early = std.time.DateTime { date: day, time: std.time.TimeOfDay { hour: 9, minute: 3, second: 0, nano: 0 } }
+    assert clock_text(early) == "Mon 28 Dec  09:03"
+}

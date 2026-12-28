@@ -1,0 +1,155 @@
+/// What the bar looks like: workspaces on the left, the title in the middle, the system on the right.
+namespace bar
+
+/// Of the window. The boxes are 36 high and keep away from the edge of the screen.
+pub const HEIGHT: f32 = 44.0
+const EDGE: f32 = 8.0
+const PAD: f32 = 12.0
+const GAP: f32 = 14.0
+
+/// Slots for the two fonts, see `Window.font` in main.blood.
+pub const TEXT_FACE: u8 = ui.FACE_USER
+pub const ICON_FACE: u8 = ui.FACE_USER + 1
+
+pub struct Model { monitor: Monitor, look: Look, status: Status, clock: str }
+
+@derive(Copy, Eq)
+pub enum Msg {
+    Go { id: i64 }
+    Mute
+    VolumeStep { up: bool, fine: bool }
+}
+
+pub fn clock_text(t: std.time.DateTime) -> str { std.time.format_civil(t, "%a %d %b  %H:%M") }
+
+fn text_font() -> ui.Font { ui.Font { size_pt: 13.0, face: TEXT_FACE, explicit_face: true, tabular_digits: true } }
+fn icon_font() -> ui.Font { ui.Font { size_pt: 15.0, face: ICON_FACE, explicit_face: true } }
+
+fn sound_icon(s: Sound) -> str {
+    if s.muted || s.percent == 0 { return "󰖁" }
+    if s.percent < 34 { "󰕿" } else if s.percent < 67 { "󰖀" } else { "󰕾" }
+}
+
+fn battery_icon(b: Battery) -> str {
+    if b.charging { return "󰂄" }
+    let steps: Vec<str> = ["󰂃", "󰁺", "󰁻", "󰁼", "󰁽", "󰁾", "󰁿", "󰂀", "󰂁", "󰂂", "󰁹"]
+    steps[std.num.min(b.percent, 100) / 10].clone()
+}
+
+struct Item { key: str, icon: str, text: str, color: ui.Color }
+
+/// What is on the right, without the parts this computer does not have.
+fn items(m: Model) -> Vec<Item> {
+    let l = m.look
+    let out: Vec<Item> = []
+    if m.status.sound is .Some(s) {
+        out.push(Item { key: "sound", icon: sound_icon(s), text: "${s.percent}%", color: if s.muted { l.muted } else { l.text } })
+    }
+    match m.status.net {
+        .Some(.Wired) => out.push(Item { key: "net", icon: "󰈀", text: "", color: l.text })
+        .Some(.Wifi { name }) => out.push(Item { key: "net", icon: "󰖩", text: short(name, 20), color: l.text })
+        .Some(.Off) => out.push(Item { key: "net", icon: "󰖪", text: "", color: l.muted })
+        .None => ()
+    }
+    if m.status.bluetooth is .Some(b) {
+        let icon = if !b.on { "󰂲" } else if b.devices > 0 { "󰂱" } else { "󰂯" }
+        out.push(Item { key: "bluetooth", icon: icon, text: "", color: if b.on { l.text } else { l.muted } })
+    }
+    if m.status.battery is .Some(b) {
+        out.push(Item { key: "battery", icon: battery_icon(b), text: "${b.percent}%", color: if b.percent <= 15 && !b.charging { l.error } else { l.text } })
+    }
+    out.push(Item { key: "clock", icon: "", text: m.clock.clone(), color: l.text })
+    out
+}
+
+const INNER: f32 = 6.0   // between an icon and its text
+const SPACE_W: f32 = 26.0
+const SPACE_GAP: f32 = 4.0
+
+fn item_width(i: Item, mut v: ui.View<Msg>) -> f32 {
+    let w: f32 = 0.0
+    if !i.icon.is_empty() { w += v.measure_text(i.icon, icon_font()) }
+    if !i.text.is_empty() { w += v.measure_text(i.text, text_font()) }
+    if !i.icon.is_empty() && !i.text.is_empty() { w += INNER }
+    w
+}
+
+/// As much of the title as fits.
+fn fitting(title: str, room: f32, mut v: ui.View<Msg>) -> str {
+    let whole = short(title, 200)
+    if v.measure_text(whole, text_font()) <= room { return whole }
+    let low: u64 = 1
+    let high: u64 = 200
+    while low + 1 < high {
+        let mid = (low + high) / 2
+        if v.measure_text(short(whole, mid), text_font()) <= room { low = mid } else { high = mid }
+    }
+    short(whole, low)
+}
+
+fn space_button(s: Space, l: Look, mut v: ui.View<Msg>) {
+    let look = ui.Style {
+        radius: 9.0
+        bg: if s.active { .Some(l.primary) } else { .None }
+        hover_bg: if s.active { .Some(l.primary) } else { .Some(l.raised) }
+    }
+    let ink = if s.active { l.ink } else if s.windows > 0 { l.text } else { l.muted.with_alpha(0.55) }
+    let frame = v.style(look)
+    let words = v.style(ui.Style { color: .Some(ink), font: text_font() })
+    v.row("ws${s.id}", ui.Box { w: .Fixed(SPACE_W), h: .Fixed(SPACE_W), align: .Center, justify: .Center, style: frame }) { mut v =>
+        v.on_click(.Go { id: s.id })
+        v.text("n", "${s.n}", words)
+    }
+}
+
+fn item_view(i: Item, mut v: ui.View<Msg>) {
+    let icon = v.style(ui.Style { color: .Some(i.color), font: icon_font() })
+    let words = v.style(ui.Style { color: .Some(i.color), font: text_font() })
+    let sound = i.key == "sound"
+    v.row(i.key, ui.Box { w: .Hug, h: .Fixed(SPACE_W), gap: INNER, align: .Center }) { mut v =>
+        if sound { v.on_click(.Mute) }
+        if !i.icon.is_empty() { v.text("icon", i.icon, icon) }
+        if !i.text.is_empty() { v.text("text", i.text, words) }
+    }
+    if sound {
+        v.on_input() { move e =>
+            match e.kind {
+                .Wheel { dy, precise, .. } => if dy == 0.0 { ui.Reply.Take } else { ui.Reply.Send(Msg.VolumeStep { up: dy < 0.0, fine: precise }) }
+                _ => .Pass
+            }
+        }
+    }
+}
+
+pub fn draw_bar(m: Model, mut v: ui.View<Msg>) {
+    let l = m.look
+    let right = items(m)
+    let spaces = m.monitor.spaces.len().to_f32()
+    let left_w = spaces * (SPACE_W + SPACE_GAP) - SPACE_GAP + 2.0 * 5.0
+    let right_w = 2.0 * PAD + (right.len().to_f32() - 1.0) * GAP
+    for i in right { right_w += item_width(i, mut v) }
+    // centered on the screen, so the wider side decides
+    let side = if left_w > right_w { left_w } else { right_w }
+    let room = v.width() - 2.0 * (EDGE + side + 2.0 * EDGE + PAD)
+    let title = if m.monitor.title.is_empty() || room < 40.0 { "" } else { fitting(m.monitor.title, room, mut v) }
+
+    let plate = v.style(ui.Style { bg: .Some(l.surface.with_alpha(0.75)), radius: 13.0 })
+    let words = v.style(ui.Style { color: .Some(l.text), font: text_font() })
+    v.row("bar", ui.Box { h: .Fixed(HEIGHT), align: .Center, pad: ui.Insets { left: EDGE, top: EDGE, right: EDGE, bottom: 0.0, specified: true } }) { mut v =>
+        v.row("left", ui.Box { w: .Fill, justify: .Start }) { mut v =>
+            v.row("box", ui.Box { w: .Hug, h: .Fixed(36.0), gap: SPACE_GAP, align: .Center, pad: ui.Insets.xy(5.0, 0.0), style: plate }) { mut v =>
+                for s in m.monitor.spaces { space_button(s, l, mut v) }
+            }
+        }
+        if !title.is_empty() {
+            v.row("middle", ui.Box { w: .Hug, h: .Fixed(36.0), align: .Center, pad: ui.Insets.xy(PAD, 0.0), style: plate }) { mut v =>
+                v.text("title", title, words)
+            }
+        }
+        v.row("right", ui.Box { w: .Fill, justify: .End }) { mut v =>
+            v.row("box", ui.Box { w: .Hug, h: .Fixed(36.0), gap: GAP, align: .Center, pad: ui.Insets.xy(PAD, 0.0), style: plate }) { mut v =>
+                for i in right { item_view(i, mut v) }
+            }
+        }
+    }
+}
