@@ -1,0 +1,24 @@
+/// The window of a panel. It covers the screen, so that a click beside the panel arrives too.
+namespace bar
+
+struct Sheet<A, M> { win: ui.Window, scene: ui.Scene<M>, app: A, fresh: bool }
+
+fn open_sheet<A: ui.App<M>, M: std.Storable>(name: str, move app: A) -> Option<Sheet<A, M>> needs { ui.WindowHost, ui.WaylandHost } {
+    let win = ui.Window.open_layer(1280.0, 800.0, name, .Dark, .FloatingPanel {}, ui.WaylandOptions {
+        r#layer: .Some(.Overlay), top: .Some(0), right: .Some(0), bottom: .Some(0), left: .Some(0), exclusive_zone: -1, keyboard: .Exclusive
+    })
+    if !win.is_open() { return .None }
+    let _ = win.font(TEXT_FACE, "Inter", 0)
+    let _ = win.font(ICON_FACE, "JetBrainsMono Nerd Font Propo", 0)
+    .Some(Sheet { win: win, scene: ui.Scene.new<M>(1280.0, 800.0), app: app, fresh: true })
+}
+
+/// Draws if something changed, then takes in keys and the mouse. False once the window is gone.
+/// After the first picture the app gets an F24, a key nobody has: only then can it put the focus somewhere.
+fn Sheet.round<A: ui.App<M>, M: std.Storable + std.Clone>(mut s: Sheet<A, M>, wait_ms: u64) -> bool needs { ui.WindowHost } {
+    let kind = s.scene.step_host(s.app, mut s.win)
+    if !(kind is .Idle) || s.win.has_pending_submit() { let _ = s.win.present(mut s.scene, kind, s.scene.wants_frame()) }
+    if s.fresh { s.fresh = false; s.scene.input(mut s.app, ui.Input.Key { key: .F { n: 24 }, mods: ui.Mods {} }) }
+    let events: Vec<ui.engine.HostEvent> = Vec.filled(32, EMPTY_EVENT)
+    s.win.poll_inputs(wait_ms, mut events, mut s.scene, mut s.app, ui.OutlineText {})
+}

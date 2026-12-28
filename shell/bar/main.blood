@@ -207,7 +207,7 @@ fn run(move first: std.os.Fd, mut control: Control) -> u8 needs { ui.WindowHost,
 
         // orders from outside
         for order in control.take() {
-            match order { .Launcher { files } => panel.toggle(files, w.look) }
+            control.answer(order.who, panel.order(order.ask, w.look))
         }
         panel.round(w.look)
 

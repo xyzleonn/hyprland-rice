@@ -93,6 +93,16 @@ class BloodLauncher(ShellTest):
         self.assertTrue(wait(lambda: not self.children(), 3), self.children())
         self.assertTrue(self.red(1), "the bar is gone")
 
+    def test_another_panel_closes_it(self):
+        self.open()
+        self.tell("night")
+        self.assertTrue(self.gone(), "still open")
+        self.assertIsNone(self.bar.poll())
+
+    def test_no_window_means_no(self):
+        # what has no panel yet, so that hyprland.lua opens the old one
+        self.assertEqual(self.tell("clipboard").returncode, 1)
+
     def test_starts_an_app(self):
         self.open()
         self.type("made", "-s", "300", "-k", "Return")

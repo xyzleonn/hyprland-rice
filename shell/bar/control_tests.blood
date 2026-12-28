@@ -3,6 +3,8 @@ namespace bar
 test "an order is one known line" {
     assert parse_ask("launcher") == .Some(Ask.Launcher { files: false })
     assert parse_ask("launcher files") == .Some(Ask.Launcher { files: true })
+    assert parse_ask("quick") == .Some(.Quick) && parse_ask("clipboard") == .Some(.Clipboard) && parse_ask("shots") == .Some(.Shots)
+    assert parse_ask("night") == .Some(.Night) && parse_ask("output") == .Some(.Output)
     for bad in ["", "launcher x", " launcher", "x".repeat(5000)] { assert parse_ask(bad) is .None }
 }
 
@@ -31,9 +33,17 @@ test "orders arrive, and nobody holds the shell up" {
         let long = say_to(path, "x".repeat(5000))?
         defer { std.sys.Net.close_quiet(move long) }
         let began = std.sys.Clock.now()
-        assert c.take() == [Ask.Launcher { files: false }, Ask.Launcher { files: true }]
+        let got = c.take()
+        assert got.len() == 2 && got[0].ask == Ask.Launcher { files: false } && got[1].ask == Ask.Launcher { files: true } && got[0].who == got[1].who
         std.sys.Net.send(slow, std.bytes.of_str("cher\n"))?
-        assert c.take() == [Ask.Launcher { files: false }]
+        let late = c.take()
+        assert late.len() == 1 && late[0].who != got[0].who
+        c.answer(got[0].who, true)
+        c.answer(late[0].who, false)
+        let heard = std.bytes.Bytes.new()
+        let _ = std.sys.Net.recv(both, mut heard)?
+        let _ = std.sys.Net.recv(slow, mut heard)?
+        assert heard.to_str()? == "ok\nno\n"
         assert std.sys.Clock.now() - began < 100_000_000
         // whoever has gone away has opened something else by now
         let gave_up = say_to(path, "launcher\n")?

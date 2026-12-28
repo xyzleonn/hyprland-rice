@@ -4,19 +4,35 @@ namespace bar
 @derive(Copy, Eq, Show)
 pub enum Ask {
     Launcher { files: bool }
+    Quick        // sound, Wi-Fi, Bluetooth, night light, session
+    Clipboard
+    Shots        // choose a kind of screenshot
+    Night        // the night light on or off
+    Output       // the next sound output
 }
 
+/// An order, and who waits for the answer.
+@derive(Copy, Eq, Show)
+pub struct Call { ask: Ask, who: u64 }
+
 pub fn parse_ask(line: str) -> Option<Ask> {
-    if line == "launcher" { return .Some(Ask.Launcher { files: false }) }
-    if line == "launcher files" { return .Some(Ask.Launcher { files: true }) }
-    .None
+    match line {
+        "launcher" => .Some(Ask.Launcher { files: false })
+        "launcher files" => .Some(Ask.Launcher { files: true })
+        "quick" => .Some(.Quick)
+        "clipboard" => .Some(.Clipboard)
+        "shots" => .Some(.Shots)
+        "night" => .Some(.Night)
+        "output" => .Some(.Output)
+        _ => .None
+    }
 }
 
 /// Somebody who connected, and what they said so far.
-linear struct Caller { fd: std.os.Fd, said: std.bytes.Bytes, since: u64 }
+linear struct Caller { who: u64, fd: std.os.Fd, said: std.bytes.Bytes, since: u64 }
 
 /// The socket of the running shell. Nothing here waits.
-pub linear struct Control { path: str, socket: std.os.Fd, callers: Vec<Caller> }
+pub linear struct Control { path: str, socket: std.os.Fd, callers: Vec<Caller>, serial: u64 }
 
 /// No order is longer.
 const LONGEST: u64 = 200
@@ -28,20 +44,21 @@ pub fn Control.open(path: str) -> Option<Control> needs { std.sys.Unix, std.sys.
     std.sys.Fs.remove(path) catch { std.sys.IoError { .. } => () }
     let socket = std.sys.Unix.listen_with_mode(path, 8, 0o600) catch { std.sys.IoError { .. } => return .None }
     std.sys.Net.set_nonblocking(socket, true) catch { std.sys.IoError { .. } => { std.sys.Net.close_quiet(move socket); return .None } }
-    .Some(Control { path: path.clone(), socket: socket, callers: Vec.new_linear() })
+    .Some(Control { path: path.clone(), socket: socket, callers: Vec.new_linear(), serial: 0 })
 }
 
 pub fn Control.fd(c: Control) -> i32 { c.socket.borrow().raw_fd() }
 
-/// The orders that have arrived. Each caller gets `ok` or `what?`.
-pub fn Control.take(mut c: Control) -> Vec<Ask> needs { std.sys.Unix, std.sys.Net, std.sys.Clock } {
+/// The orders that have arrived. Each one wants an `answer`; what is no order gets `what?` here.
+pub fn Control.take(mut c: Control) -> Vec<Call> needs { std.sys.Unix, std.sys.Net, std.sys.Clock } {
     let now = std.sys.Clock.now()
     for _ in 0..8u64 {
         let fd = std.sys.Unix.accept(c.socket) catch { std.sys.IoError { .. } => break }
         std.sys.Net.set_nonblocking(fd, true) catch { std.sys.IoError { .. } => { std.sys.Net.close_quiet(move fd); continue } }
-        c.callers.push_linear(Caller { fd: fd, said: std.bytes.Bytes.new(), since: now })
+        c.serial += 1
+        c.callers.push_linear(Caller { who: c.serial, fd: fd, said: std.bytes.Bytes.new(), since: now })
     }
-    let asks: Vec<Ask> = []
+    let orders: Vec<Call> = []
     let left: Vec<Caller> = Vec.new_linear()
     while !c.callers.is_empty_linear() {
         let .Ok(who) = try c.callers.pop_linear() else { break }
@@ -53,12 +70,12 @@ pub fn Control.take(mut c: Control) -> Vec<Ask> needs { std.sys.Unix, std.sys.Ne
             if n == 0 { gone = true; break }
             if who.said.len() > LONGEST { gone = true; break }
         }
-        for line in take_lines(mut who.said) {
-            let known = parse_ask(line)
-            let answer = if known is .None { "what?\n" } else { "ok\n" }
-            std.sys.Net.send(who.fd, std.bytes.of_str(answer)) catch { std.sys.IoError { .. } => { gone = true; break } }
-            // not for a caller who gave up: hyprland.lua has opened the old launcher for them
-            if known is .Some(a) { asks.push(a) }
+        // not for a caller who gave up: hyprland.lua has opened the old panel for them
+        if !gone {
+            for line in take_lines(mut who.said) {
+                if parse_ask(line) is .Some(a) { orders.push(Call { ask: a, who: who.who }); continue }
+                std.sys.Net.send(who.fd, std.bytes.of_str("what?\n")) catch { std.sys.IoError { .. } => gone = true }
+            }
         }
         if gone || now - who.since > SECOND_TO_SPEAK {
             let Caller { fd, .. } = move who
@@ -66,7 +83,16 @@ pub fn Control.take(mut c: Control) -> Vec<Ask> needs { std.sys.Unix, std.sys.Ne
         } else { left.push_linear(move who) }
     }
     std.Vec.drain_with(std.mem.replace(mut c.callers, move left)) { move w => let Caller { fd, .. } = move w; std.sys.Net.close_quiet(move fd) }
-    asks
+    orders
+}
+
+/// Tells the caller whether it worked. `no` lets hyprland.lua open the old panel.
+pub fn Control.answer(c: Control, who: u64, done: bool) needs { std.sys.Net } {
+    for w in c.callers.view_linear() {
+        if w.who != who { continue }
+        // a caller who just left does not matter: it is done already
+        let _ = try std.sys.Net.send(w.fd, std.bytes.of_str(if done { "ok\n" } else { "no\n" }))
+    }
 }
 
 pub fn Control.close(move c: Control) needs { std.sys.Net, std.sys.Fs } {
@@ -76,7 +102,7 @@ pub fn Control.close(move c: Control) needs { std.sys.Net, std.sys.Fs } {
     std.sys.Fs.remove(path) catch { std.sys.IoError { .. } => () }
 }
 
-/// Passes an order on to the running shell. 0 if it was taken, 1 if none runs or it does not answer.
+/// Passes an order on to the running shell. 0 if it was taken, 1 if none runs, it does not answer or it did not work.
 pub fn tell(path: str, words: Vec<str>) -> u8 needs { std.sys.Unix, std.sys.Net, std.sys.Clock } {
     let fd = std.sys.Unix.connect(path) catch { std.sys.IoError { .. } => return 1 }
     defer { std.sys.Net.close_quiet(move fd) }
@@ -96,7 +122,7 @@ pub fn tell(path: str, words: Vec<str>) -> u8 needs { std.sys.Unix, std.sys.Net,
         }
         let text = answer.to_str() catch { Malformed { .. } => return 1 }
         if text == "ok\n" { return 0 }
-        if n == 0 { return 1 }
+        if n == 0 || text.ends_with("\n") { return 1 }
     }
     1
 }
