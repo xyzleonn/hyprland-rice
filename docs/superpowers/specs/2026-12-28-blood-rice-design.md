@@ -1,6 +1,6 @@
 # A new, lean rice drawn in Blood
 
-Status: waiting for approval. Items marked *(call)* were filled in, not asked for.
+Status: approved 2026-12-28. Items marked *(call)* were filled in, not asked for.
 
 ## Why
 
@@ -79,7 +79,8 @@ A throwaway bar (workspaces and a label) was built with Blood 0.0.23 and shown o
 
 - Work continues on `claude/tender-cray-kn0ftz`. `main` stays untouched.
 - `shell/` holds the Blood workspace: the shell, the calculator, and `vendor/` with the pinned library.
-- One process draws the bar on every monitor and opens the panels, so the graphics memory is paid for once.
+- One process draws the bar on every monitor and opens the panels. Each window still has its own graphics memory: a second monitor added about 38 MB in the test.
+- Blood allows its windows on one thread only, and each window waits for its own input. The shell therefore visits its windows in turn, waiting at most 25 ms at each. With two monitors the test used about 0.25% of one CPU core while idle.
 - `rice-shell launcher`, `rice-shell clipboard` and so on tell the running shell to open a panel, over a socket in `$XDG_RUNTIME_DIR`. Hyprland binds the keys to these.
 - Workspaces and window titles come from Hyprland's event socket, not from polling.
 - Hyprland starts the shell in a loop that restarts it after a crash, and stops after several crashes in a row.
